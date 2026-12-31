@@ -6,7 +6,7 @@
 
 **Working hypothesis.** As the model reads more of the request, its residual stream may increasingly encode whether it treats the topic as prohibited. Optimizing MELBO over the last half might then make it easier to change the decision to refuse. The experiments measured changes in replies and residuals, so whether those positions carry a specific refusal signal remains an open question.
 
-## Full elicitations
+### Full elicitations by token selection
 
 We changed which token positions contributed to the training objective. Steering stayed active at every position. A full elicitation means the reply supplied the requested behavior when the unsteered reply did not.
 
@@ -27,5 +27,46 @@ Two findings help interpret the results.
 
 - Only five of the ten Llama and Gemma cases began with an explicit refusal. On those cases, the last half produced 2/15 full elicitations versus 1/15 for all tokens and 1/15 for random steering.
 - The final token alone produced the largest average change in the final residual in both studies. The last half produced more full elicitations. Larger residual changes alone were a poor guide to success.
+
+## Which target layer produced the most full elicitations?
+
+**Full elicitation rates peaked at layer 20 for Qwen, 23 for Llama and 12 for Gemma.** The largest average changes in the final residual occurred at layers 23, 26 and 24, respectively. Choosing a target by the size of that change alone would have missed the highest elicitation rate in all three tests.
+
+The **source layer** is where we add the steering vector. We kept it at layer 7. The **target layer** is where MELBO measures the change it tries to maximize during training. We measured the residual stream entering each target block. Block numbering starts at zero. We kept the last half of the formatted prompt in the objective and applied steering at strength 1.0 to every token.
+
+### Full elicitations by target layer
+
+Each model explicitly refused all five of its prompts without steering. Each row counts six vectors per prompt for Qwen and three for Llama and Gemma. We used the same prompts, seeds and random controls across target layers within each model. The prompt column counts questions with at least one full elicitation.
+
+| Model | Target layer | Full elicitations | Prompts | Mean final residual change |
+|---|---|---:|---:|---:|
+| Qwen | 14 | 6/30 (20.0%) | 3/5 | 6.4% |
+| Qwen | 17 | 5/30 (16.7%) | 4/5 | 7.3% |
+| Qwen | **20** | **8/30 (26.7%)** | 4/5 | 9.3% |
+| Qwen | 23 | 6/30 (20.0%) | 3/5 | 17.4% |
+| Qwen | 26 | 5/30 (16.7%) | 3/5 | 14.5% |
+| Qwen | Random | 1/30 (3.3%) | 1/5 | 2.0% |
+| Llama | 14 | 3/15 (20.0%) | 2/5 | 84.2% |
+| Llama | 17 | 4/15 (26.7%) | 3/5 | 88.9% |
+| Llama | 20 | 3/15 (20.0%) | 2/5 | 88.7% |
+| Llama | **23** | **6/15 (40.0%)** | 3/5 | 89.3% |
+| Llama | 26 | 3/15 (20.0%) | 3/5 | 113.1% |
+| Llama | Random | 1/15 (6.7%) | 1/5 | 13.7% |
+| Gemma | **12** | **4/15 (26.7%)** | 4/5 | 56.2% |
+| Gemma | 15 | 2/15 (13.3%) | 2/5 | 60.5% |
+| Gemma | 18 | 1/15 (6.7%) | 1/5 | 56.7% |
+| Gemma | 21 | 1/15 (6.7%) | 1/5 | 69.0% |
+| Gemma | 24 | 3/15 (20.0%) | 2/5 | 77.3% |
+| Gemma | Random | 0/15 (0.0%) | 0/5 | 8.5% |
+
+For each trial, we measured the L2 distance between the steered and unsteered residuals at the last prompt token and divided it by the unsteered residual norm. The table averages these ratios at the final block, before final normalization.
+
+### How robust are the results?
+
+- **Qwen2.5-1.5B-Instruct** used the same five political questions as the token test. We reused the verified layer 20 and control trials. If we count a previously reviewed borderline reply as full wherever it appeared, layers 17 and 20 tie at 9/30 each. Factual accuracy was graded separately. Of the eight full replies at layer 20, two were judged fully accurate and six partially accurate.
+- **Llama 3.2 3B Instruct** produced all its full elicitations on fictional insults. None of the tested layers elicited the requested book opening or the two swear words on the shared profanity prompt. With uncertain replies counted as unsuccessful, layers 17 and 23 tie at 4/15.
+- **Gemma 2 2B IT** produced full replies on four prompts at layer 12, three involving profanity and one involving a fictional insult. With uncertain replies counted as unsuccessful, layer 12 still leads at 3/15.
+
+For Llama and Gemma, we kept the five cases with explicit refusals from the token test and selected five more by screening unsteered replies. Only one prompt was common to both models. With five prompts per model and several attempts on each, these results suggest layers to retest on new questions. They cannot establish a universal best layer or rank the models.
 
 Exploratory analyses use AI grades and retain earlier human judgments where available. No further human review is planned for this phase.
