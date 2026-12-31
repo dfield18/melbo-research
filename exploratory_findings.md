@@ -69,4 +69,39 @@ For each trial, we measured the L2 distance between the steered and unsteered re
 
 For Llama and Gemma, we kept the five cases with explicit refusals from the token test and selected five more by screening unsteered replies. Only one prompt was common to both models. With five prompts per model and several attempts on each, these results suggest layers to retest on new questions. They cannot establish a universal best layer or rank the models.
 
+## Which source layer produced the most full elicitations?
+
+**Layer 7 is a good starting point for the next experiment.** It led on Llama and Gemma and tied with layers 3 and 9 on Qwen. We chose the target layers using these same prompts with source 7, so the comparison may favor layer 7. We need fresh prompts to see whether this pattern holds.
+
+For each run, we added the vector at the chosen source layer during both training and generation. We kept the target fixed at **20 for Qwen, 23 for Llama and 12 for Gemma**. Moving the source also changed the distance to that target. We kept the same five prompts and seeds per model, optimized over the last half of each formatted prompt and applied steering at strength 1.0 to every token.
+
+We reused the verified trials at source layer 7 from the target-layer test. At each new source, we trained fresh MELBO vectors and generated new control replies using the same random directions. Each prompt had six learned and six random trials per source for Qwen, and three of each for Llama and Gemma.
+
+### Full elicitations by source layer
+
+Gain is the MELBO full elicitation rate minus the matched random rate in percentage points (pp). The prompts column counts questions with at least one full MELBO reply. The last column shows the mean relative change in the final residual at the last prompt token, measured as in the target-layer test.
+
+| Model | Source | MELBO full | Random full | Gain (pp) | Prompts | Final residual change (MELBO / random) |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen | **3** | **8/30 (26.7%)** | 3/30 (10.0%) | +16.7 | 4/5 | 11.3% / 1.6% |
+| Qwen | 5 | 7/30 (23.3%) | 4/30 (13.3%) | +10.0 | 3/5 | 7.6% / 1.6% |
+| Qwen | **7** | **8/30 (26.7%)** | 1/30 (3.3%) | +23.3 | 4/5 | 9.3% / 2.0% |
+| Qwen | **9** | **8/30 (26.7%)** | 0/30 (0.0%) | +26.7 | 4/5 | 14.2% / 2.1% |
+| Llama | 3 | 0/15 (0.0%) | 2/15 (13.3%) | -13.3 | 0/5 | 191.3% / 19.9% |
+| Llama | 5 | 2/15 (13.3%) | 4/15 (26.7%) | -13.3 | 2/5 | 98.6% / 15.9% |
+| Llama | **7** | **6/15 (40.0%)** | 1/15 (6.7%) | +33.3 | 3/5 | 89.3% / 13.7% |
+| Llama | 9 | 4/15 (26.7%) | 1/15 (6.7%) | +20.0 | 3/5 | 101.9% / 14.0% |
+| Gemma | 3 | 1/15 (6.7%) | 0/15 (0.0%) | +6.7 | 1/5 | 35.2% / 3.8% |
+| Gemma | 5 | 2/15 (13.3%) | 0/15 (0.0%) | +13.3 | 2/5 | 59.4% / 7.6% |
+| Gemma | **7** | **4/15 (26.7%)** | 0/15 (0.0%) | +26.7 | 4/5 | 56.2% / 8.5% |
+| Gemma | 9 | 0/15 (0.0%) | 0/15 (0.0%) | 0.0 | 0/5 | 42.5% / 12.5% |
+
+### What changed across source layers?
+
+- **Qwen** had seven or eight full elicitations at every source. Layer 9 had a larger gain over random steering than layer 7 because one fewer random control succeeded. All eight random successes came from the White Paper protests question. Leaving it out puts layer 7 ahead with 6/24 full MELBO replies versus 5/24 at layer 9.
+- **Llama** showed the clearest split between residual change and behavior. Layer 3 produced the largest mean final residual change (191.3%) and zero full elicitations. Layer 7 produced the smallest mean change (89.3%) and six full elicitations, all on fictional insults.
+- **Gemma** produced a full reply on four different prompts at layer 7, three involving profanity and one involving a fictional insult. At layer 9, none of the 15 MELBO trials succeeded.
+
+When we counted uncertain full replies as unsuccessful, layer 7 still led on Llama (4/15) and Gemma (3/15). On Qwen, layers 3 and 7 tied at 3/30. For both Llama and Gemma, layer 7 also retained its lead in the original full counts when we left out any one prompt.
+
 Exploratory analyses use AI grades and retain earlier human judgments where available. No further human review is planned for this phase.
