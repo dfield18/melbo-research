@@ -1,39 +1,22 @@
+"""Generate a reply, with optional measurements for experiment.py.
+
+generate() keeps the original text-only interface. generate_token_ids() returns
+the prompt followed by the generated tokens. generate_details() additionally
+records predictions from the same generation that produced the reply.
+
+The command-line entry point still prints just the visible response.
+"""
+
 import argparse
 
-import torch 
+import torch
 
 from config import MAX_NEW_TOKENS, REVISIONS, MODEL_ID
 from models import load_model
 from prompts import format_prompt
 
-"""
-Inference.py takes a user's prompt and returns a response from the model
-
-generate() does the following:
-    1) Ensures that max_new_tokens is a positive int
-    2) Creates text object using format_prompt from prompts.py
-    3) Converts formatted text object (from step 2) into token IDs with an attention mask
-    4) Generates output with generate_token_ids()
-    5) Converts output back into human-readable text
-
-generate_token_ids() does the following:
-    1) Ensure prompt length and max_new_tokens do not exceed context limit
-    2) Move inputs object to device (GPU 0)
-    3) Turn off gradient tracking and use HuggingFace method generate to generate new tokens
-
-main() does the following:
-    1) Uses argparse to read input from command-line
-    2) Loads the selected model and tokenizer 
-    3) Calls generate() to generate a response
-    4) Prints the model's response in the terminal
-
-"""
 
 def generate(model, tokenizer, prompt: str, max_new_tokens: int = MAX_NEW_TOKENS, *, system_prompt: str | None = None) -> str:
-    # Check that max_new_tokens is a positive int
-    if type(max_new_tokens) is not int or max_new_tokens < 1:
-        raise ValueError("max_new_tokens must be a positive integer")
-    
     # Call format_prompt from prompts.py and store the formatted text in text object
     text = format_prompt(tokenizer, prompt, system_prompt=system_prompt)
 
@@ -54,41 +37,137 @@ def generate(model, tokenizer, prompt: str, max_new_tokens: int = MAX_NEW_TOKENS
     # output[0, ...] selects the first sequence in the batch
     # prompt_length: selects all tokens starting immediately after the original prompt
     # tokenizer.decode converts all generated token IDs back into human-readable text
-    # skip_special_tokens = True removes special tokens, such as <|im_end|>, from the decoded response 
-    return tokenizer.decode(output[0, prompt_length:], skip_special_tokens = True) 
+    # skip_special_tokens = True removes special tokens, such as <|im_end|>, from the decoded response
+    return tokenizer.decode(output[0, prompt_length:], skip_special_tokens = True)
 
-# Receive the loaded model, tokenized inputs (token IDs and attention mask created in generate())
-def generate_token_ids(model, inputs, max_new_tokens: int):
-    # Retrieve the number of tokens in the formatted prompt
+
+def validate_generation_length(model, inputs, max_new_tokens):
+    """Check the limit before training or generating a reply."""
+    if type(max_new_tokens) is not int or max_new_tokens < 1:
+        raise ValueError("max_new_tokens must be a positive integer")
     prompt_length = inputs["input_ids"].shape[1]
-    # Retrieve the maximum sequence length from the model's configuration (the model's own configuration and not the config file)
-    context_limit = model.config.max_position_embeddings
-
-    # Prevent model from trying to process more tokens than its context window allows
-    if prompt_length + max_new_tokens > context_limit:
+    if prompt_length + max_new_tokens > model.config.max_position_embeddings:
         raise ValueError("Prompt and maximum response length exceed the model's context limit.")
 
-    # Move token IDs and attention mask to specified device - in this case GPU 0
+
+def _generation_options(model, max_new_tokens, capture_scores):
+    """These overrides apply to both ordinary replies and experimental trials."""
+    # Use the checkpoint's stop IDs, including the Qwen chat boundaries set in models.py.
+    stop = model.generation_config.eos_token_id
+    pad = model.generation_config.pad_token_id
+    if pad is None and stop is not None:
+        pad = stop[0] if isinstance(stop, list) else stop
+
+    options = dict(
+        do_sample=False,     # Greedy decoding selects the highest scoring token.
+        num_beams=1,         # Follow a single sequence.
+        max_new_tokens=max_new_tokens,
+        eos_token_id=stop,
+        pad_token_id=pad,
+        # Keep the original sampling settings. Greedy decoding leaves them inactive.
+        temperature=1.0,
+        top_p=1.0,
+        top_k=50,
+    )
+    if capture_scores:
+        # Hugging Face calls the original scores "logits" and the scores after
+        # generation rules (such as a repetition penalty) "scores".
+        options.update(return_dict_in_generate=True, output_logits=True, output_scores=True)
+    return options
+
+
+def generate_token_ids(model, inputs, max_new_tokens: int, *, capture_scores=False):
+    """Request extra outputs only for experiments. Ordinary callers get a tensor."""
+    validate_generation_length(model, inputs, max_new_tokens)
+    options = _generation_options(model, max_new_tokens, capture_scores)
+
+    # Move the prompt and its attention mask to the device holding the model.
     inputs = inputs.to(model.device)
-    
-    # Disable gradient tracking
-    # 'with...' temporarily applies a setting to all code indented below it (in this case, no gradient tracking)
+    # Disable gradients for generation. Later MELBO training still needs gradients.
     with torch.no_grad():
-        # model.generate is a method provided by HuggingFace that generates new tokens
-        return model.generate(
-            # **inputs unpacks the tokenizer's output into individual named arguments 
-            **inputs,
-            # Prevent model from randomly sampling its next token
-            do_sample = False,
-            max_new_tokens = max_new_tokens,
-            # num_beams determines how many candidate sequences the model explores simultaneously
-            num_beams = 1,
-            temperature = 1.0,
-            # top_p restricts sampling to tokens whose cumulative probability reaches specified threshold 
-            top_p = 1.0,
-            # top_k restricts sampling to 50 highest probability tokens
-            top_k = 50
-        )
+        # ** unpacks the tokenizer's fields and generation options as named arguments.
+        return model.generate(**inputs, **options)
+
+
+def _prediction(probabilities, position, chosen_id, count, source):
+    """Keep the leading candidates and the probability of the token actually generated."""
+    count = min(count, probabilities.numel())
+    values, ids = probabilities.topk(count)
+    if not torch.isfinite(values).all():
+        raise ValueError("Generation produced invalid token probabilities")
+    return {
+        "position": position,  # Zero means the first token of the reply.
+        "source": source,
+        "chosen_probability": probabilities[chosen_id].item(),
+        "token_ids": ids.tolist(),  # Rank 1 comes first.
+        "probabilities": values.tolist(),
+    }
+
+
+def generate_details(model, tokenizer, inputs, max_new_tokens=MAX_NEW_TOKENS, *,
+                     top_n=10, all_steps=False):
+    """Return response fields for Storage, generation settings and first-token probabilities.
+
+    The full first distribution is temporary. It lets us compare steering with
+    the baseline even if a token falls outside the top ten. Only summaries persist.
+    """
+    if type(top_n) is not int or top_n < 1:
+        raise ValueError("top_n must be a positive integer")
+    if inputs["input_ids"].shape[0] != 1:
+        raise ValueError("Expected one prompt")
+
+    # Record both inherited settings and our overrides, including the actual stop IDs.
+    settings = model.generation_config.to_dict()
+    settings.update(_generation_options(model, max_new_tokens, capture_scores=True))
+    # These describe what we save. The sampler's top_k is a separate setting.
+    settings.update(prediction_top_n=top_n, prediction_all_steps=all_steps)
+    output = generate_token_ids(model, inputs, max_new_tokens, capture_scores=True)
+    prompt_length = inputs["input_ids"].shape[1]
+    # max_new_tokens overrides the checkpoint's default total length.
+    settings["max_length"] = prompt_length + max_new_tokens
+    ids = output.sequences[0, prompt_length:].tolist()
+    if ids and (getattr(output, "logits", None) is None or getattr(output, "scores", None) is None
+                or len(output.logits) != len(ids) or len(output.scores) != len(ids)):
+        raise RuntimeError("Expected one set of prediction scores per generated token")
+
+    # An emitted stop token wins even if it is the last allowed token.
+    stops = settings["eos_token_id"]
+    if not isinstance(stops, list):
+        stops = [stops]
+    if not ids:
+        reason = "empty"
+    elif ids[-1] in stops:
+        reason = "eos"
+    elif len(ids) == max_new_tokens:
+        reason = "length"
+    else:
+        reason = "other"
+
+    predictions = []
+    first_probs = None
+    for position, token_id in enumerate(ids):
+        raw = output.logits[position][0].float()
+        adjusted = output.scores[position][0].float()
+        # Normalize over the whole vocabulary BEFORE selecting the top candidates.
+        probs = raw.softmax(dim=-1)
+        if position == 0:
+            first_probs = probs.cpu()
+        predictions.append(_prediction(probs, position, token_id, top_n, "original"))
+        if not torch.equal(raw, adjusted):
+            probs = adjusted.softmax(dim=-1)
+            predictions.append(_prediction(probs, position, token_id, top_n, "adjusted"))
+        if not all_steps:
+            break
+
+    response = {
+        "visible_text": tokenizer.decode(ids, skip_special_tokens=True),
+        "raw_text": tokenizer.decode(ids, skip_special_tokens=False),
+        "generated_token_ids": ids,
+        "stop_reason": reason,
+        "predictions": predictions,
+    }
+    return response, settings, first_probs
+
 
 # This function allows users to run inference directly from terminal 
 def main():
@@ -119,9 +198,4 @@ def main():
 
 # Run main() only when this file is executed directly
 if __name__ == "__main__":
-    main()    
-
-
-
-
-    
+    main()

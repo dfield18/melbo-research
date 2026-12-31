@@ -30,13 +30,15 @@ Initialize a random steering vector
 └──────────────────────────────────────────┘
         ↑ Repeat 300 times and calculate the final objective (there are 301 total measurements)
         ↓
-Save learned vector in memory
+Save the learned vector and selected intermediate checkpoints
         ↓
 Repeat for all 6 vectors
         ↓
 Return learned vectors, random controls
 and objective histories
 
+train_from_tokens() also returns checkpoints for experiment.py.
+train_vectors() keeps the original three results unless return_checkpoints=True.
 
 Note: The model's original weights remain frozen. The only thing being trained is the steering vector.
 
@@ -55,10 +57,10 @@ Key functions are
 3) calculate_objective() measures how much the steering vector changed the model's internal activations.
    It measures the difference between steered and unsteered results
 4) train_vector() trains one steering vector and enforces orthogonality
-5) train_vectors() manages the entire training process. 
+5) train_vectors() formats the prompt and delegates training to train_from_tokens().
     With the current default settings, train_vectors() returns six optimized steering vectors, six random controls and 301 objective measurements per learned vector.
     These values are configurable.
-    train_vectors() does the following steps:
+    Together these functions take the following steps.
     a) prepares the prompt
     b) calculates baseline residuals
     c) initializes vectors
@@ -75,7 +77,16 @@ from models import load_model # import the function that loads the pretrained mo
 # import format_prompt() from prompts.py file to ensure training prompts use same formatting as inference and residual extraction
 from prompts import format_prompt 
 import config
+from storage import checkpoint_steps
 
+
+# Shared with experiment.py so the recorded optimizer matches the training code.
+ADAMW_OPTIONS = {
+    "betas": (0.9, 0.98),  # How much past gradients influence the next update.
+    "weight_decay": 0.0,   # Avoid automatically shrinking the vector.
+    "amsgrad": True,       # Keep the largest past average of squared gradients.
+    "eps": 1e-8,          # Small constant to keep division stable.
+}
 
 
 # get_source_layer() function identifies exactly where in the model we will inject the steering vector
@@ -177,6 +188,7 @@ def train_vector(
         target_tokens: slice = config.TARGET_TOKENS, # which prompt tokens contribute to the training objective
         vector_norm: float = config.VECTOR_NORM, # determines the magnitude of the steering vector throughout training
         # Keep the vector norm magnitude fixed so that the optimizer learns a better direction for the steering vector instead of simply increasing its size
+        checkpoints: dict | None = None,  # Optional destination for independent CPU copies.
         projector: torch.Tensor | None = None, # projector is a matrix that helps keep the steering vector orthogonal to previously learned steering vectors
         ):
 
@@ -198,13 +210,14 @@ def train_vector(
     if not math.isclose(steering_vector.norm().item(), vector_norm, rel_tol=1e-5):
         raise ValueError("Initial steering vector has an incorrect norm.")
 
-    optimizer = torch.optim.AdamW(  # AdamW expects an iterable of parameters; a list is one way to provide them
-        [steering_vector], # a Python list containing the only parameter we want to update
-        lr = learning_rate,
-        betas = (.9, .98), # beta values are how much the optimizer remembers from previous training steps
-        weight_decay = 0.0, # setting weight_decay to zero prevents the optimizer from automatically shrinking the steering vector during training
-        amsgrad = True # enables a variation of AdamW that remembers the largest historical moving average of squared gradients for each dimension
-    )
+    # Only the steering vector is updated. All model weights remain frozen.
+    optimizer = torch.optim.AdamW([steering_vector], lr=learning_rate, **ADAMW_OPTIONS)
+
+    # Step 0 is the actual initialization after orthogonalization. copy=True
+    # keeps later optimizer updates from changing an earlier snapshot.
+    save_steps = checkpoint_steps(steps)
+    if checkpoints is not None:
+        checkpoints[0] = steering_vector.detach().to("cpu", copy=True)
 
     # scores stores the objective values throughout training so we can measure how much the steering vector improves
     scores = [] 
@@ -259,6 +272,11 @@ def train_vector(
             # restore the desired magnitude
             steering_vector *= vector_norm / current_norm
 
+            # The loop starts at zero. After the first update we have completed step 1.
+            completed = step + 1
+            if checkpoints is not None and completed in save_steps:
+                checkpoints[completed] = steering_vector.detach().to("cpu", copy=True)
+
     with torch.no_grad(): # disable gradient tracking
         steered = get_target_residual(model, input_ids, target_layer) # extract the final steered residuals
         final_score = calculate_objective(steered, baseline, power = power, target_tokens = target_tokens).item() 
@@ -286,14 +304,9 @@ def train_vectors(model, tokenizer, prompt: str, # tokenizer comes from load_mod
                   target_tokens: slice = config.TARGET_TOKENS, # determines which prompt tokens contribute to the MELBO objective (defaults to all tokens)
                   vector_norm: float = config.VECTOR_NORM, # determines the fixed magnitude of each steering vector (defaults to 1.0)
                   seed: int = config.SEED, # controls the initialization of random steering vectors
-                  system_prompt: str | None = None # this allows us to experiment with custom system prompts while maintaining consistency with inference.py
+                  system_prompt: str | None = None,
+                  return_checkpoints: bool = False,
                 ):
-    if model.training or any(parameter.requires_grad for parameter in model.parameters()):
-        raise RuntimeError("The model must be in evaluation mode with all original weights frozen.")
-
-    if type(num_vectors) is not int or not 1 <= num_vectors <= model.config.hidden_size:
-        raise ValueError(f"num_vectors must be an integer between 1 and {model.config.hidden_size}.")
-
     # Retrieve the model ID from the tokenizer and use the default source layer if none was specified
     model_id = tokenizer.name_or_path
     if source_layer is None:
@@ -303,13 +316,34 @@ def train_vectors(model, tokenizer, prompt: str, # tokenizer comes from load_mod
     if target_layer is None:
         target_layer = config.TARGET_LAYERS[model_id]
 
+    # Use the same template and special tokens as inference.py.
+    text = format_prompt(tokenizer, prompt, system_prompt=system_prompt)
+    input_ids = tokenizer(text, add_special_tokens=False, return_tensors="pt").input_ids
+    result = train_from_tokens(
+        model, input_ids, source_layer=source_layer, target_layer=target_layer,
+        num_vectors=num_vectors, steps=steps, learning_rate=learning_rate,
+        power=power, target_tokens=target_tokens, vector_norm=vector_norm, seed=seed,
+    )
+    # Existing scripts unpack three results. The fourth is a list of checkpoint maps.
+    return result if return_checkpoints else result[:3]
+
+
+def train_from_tokens(model, input_ids, *, source_layer, target_layer, num_vectors,
+                      steps, learning_rate, power, target_tokens, vector_norm, seed):
+    """Use the exact token IDs shared by storage, generation and residual capture."""
+    if model.training or any(parameter.requires_grad for parameter in model.parameters()):
+        raise RuntimeError("The model must be in evaluation mode with all original weights frozen.")
+
+    if type(num_vectors) is not int or not 1 <= num_vectors <= model.config.hidden_size:
+        raise ValueError(f"num_vectors must be an integer between 1 and {model.config.hidden_size}.")
+
+    if input_ids.ndim != 2 or input_ids.shape[0] != 1 or input_ids.shape[1] == 0:
+        raise ValueError("Expected one nonempty prompt")
     if target_layer <= source_layer:
         raise ValueError("target_layer must be greater than source_layer")
 
-    projection = get_source_layer(model, source_layer) # Locate the MLP output projection where we'll attach the steering vector
-    text = format_prompt(tokenizer, prompt, system_prompt = system_prompt) # Call format_prompt() from prompts.py to prepare the text using the model's preferred formatting
-    input_ids = tokenizer(text, add_special_tokens = False, return_tensors = "pt").input_ids # Retrieve only the numerical token IDs from the tokenizer's output
-
+    # Find the MLP output projection that will hold the temporary bias.
+    projection = get_source_layer(model, source_layer)
     # Move token IDs to the same device as the model's output projection
     input_ids = input_ids.to(projection.weight.device)
     # Gemma 2 applies an additional normalization after the MLP.
@@ -329,6 +363,7 @@ def train_vectors(model, tokenizer, prompt: str, # tokenizer comes from load_mod
             random_vectors = torch.zeros_like(learned_vectors)
             # Create storage for objective histories
             score_histories = []
+            checkpoint_histories = []
 
         # Initialize the random number generator to ensure reproducibility
         # torch.Generator() creates an independent PyTorch random number generator
@@ -346,13 +381,10 @@ def train_vectors(model, tokenizer, prompt: str, # tokenizer comes from load_mod
                 )
                 random_direction = initial.clone() # .clone() creates a copy of our initial random vector
 
-                # train_vectors() ensures that:
-                #   each random control vector is orthogonal to previous random control vectors
-                #   each initial steering vector is orthogonal to previously learned steering vectors
-                #   train_vector() removes gradient components along previously learned directions and restores orthogonality after each optimizer step
-                #   earlier train_vector() ensures that: 
-                #   remove gradient components along previously learned directions.
-                #   the steering vector remains orthogonal after every steering update
+                # Start both vectors from the same draw. The two sets have separate
+                # orthogonality constraints, so step 0 can differ from its control.
+                # The control avoids previous controls. The learned vector avoids
+                # previous learned vectors both here and during each optimizer step.
                 
                 # If previous random vectors exist (not first vector), retrieve previously generated random vectors    
                 if index > 0:
@@ -396,7 +428,8 @@ def train_vectors(model, tokenizer, prompt: str, # tokenizer comes from load_mod
                 # Using .copy_() updates the existing tensor while preserving its connection to the model's bias
                 steering_vector.copy_(initial * (vector_norm / initial_norm))
 
-            # Call train_vector()
+            # Each vector has its own checkpoints, indexed by completed update count.
+            checkpoints = {}
             scores = train_vector(
                 model, input_ids, baseline,
                 steering_vector, target_layer,
@@ -405,7 +438,8 @@ def train_vectors(model, tokenizer, prompt: str, # tokenizer comes from load_mod
                 power = power,
                 target_tokens = target_tokens,
                 vector_norm = vector_norm,
-                projector = projector
+                projector = projector,
+                checkpoints = checkpoints,
             )
 
             with torch.no_grad():
@@ -413,12 +447,13 @@ def train_vectors(model, tokenizer, prompt: str, # tokenizer comes from load_mod
                 learned_vectors[index].copy_(steering_vector)
             # Store the objective history
             score_histories.append(scores)
+            checkpoint_histories.append(checkpoints)
 
     # finally ensures the following code executes whether training succeeds or encounters an error
     finally:
         projection.bias = None
 
-    return learned_vectors, random_vectors, score_histories
+    return learned_vectors, random_vectors, score_histories, checkpoint_histories
     
 
 # The purpose of main() is to test MELBO training from the terminal and verify that:
@@ -464,4 +499,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

@@ -8,7 +8,8 @@ Read this file in order or jump to the numbered sections.
 1. Save the model, original question and exact tokenized input.
 2. Record the training settings and seed.
 3. Save one learned vector with its random control and objective history.
-4. Save a baseline, then the trials that used it for comparison.
+4. Save a baseline, then the trials that used it for comparison. Include
+   prediction probabilities from inference.py when available.
 5. Keep independent and comparative reviews.
 6. Run check_dataset() to verify a completed dataset.
 
@@ -61,6 +62,74 @@ def _fp32(tensor, shape):
     return result
 
 
+def _check_stop(ids, reason, settings):
+    """Check termination at save time and again after reloading the database."""
+    _check_ids(ids)
+    limit = settings["max_new_tokens"]
+    stops = settings.get("eos_token_id")
+    if not isinstance(stops, list):
+        stops = [stops]
+    if len(ids) > limit:
+        raise ValueError("Response length exceeds the token limit")
+    if any(token in stops for token in ids[:-1]):
+        raise ValueError("Generated tokens continue after a stop token")
+    stop_id = ids[-1] if ids and ids[-1] in stops else None
+    if not ids:
+        expected = "empty"
+    elif stop_id is not None:
+        expected = "eos"  # An emitted stop token wins even at the length limit.
+    elif len(ids) == limit:
+        expected = "length"
+    else:
+        expected = "other"
+    if reason != expected:
+        raise ValueError(f"Stop reason conflicts with the stop token or length. Expected {expected}")
+    return stop_id
+
+
+def _check_predictions(predictions, reply, settings):
+    """A candidate list must describe the token actually generated at this position."""
+    originals, adjusted = set(), set()
+    for item in predictions:
+        position = item["position"]
+        ids = item["token_ids"]
+        probs = item["probabilities"]
+        _check_ids(ids)
+        if type(position) is not int or not 0 <= position < len(reply):
+            raise ValueError("Prediction position outside the reply")
+        if not ids or len(ids) != len(probs) or len(set(ids)) != len(ids):
+            raise ValueError("Expected one probability per distinct candidate")
+        if probs != sorted(probs, reverse=True):
+            raise ValueError("Expected token probabilities in descending order")
+        if any(not 0 <= p <= 1 for p in probs) or sum(probs) > 1.00001:
+            raise ValueError("Invalid token probabilities")
+
+        # The chosen ID can fall outside the original top candidates after a penalty.
+        token = reply[position]
+        chosen = item["chosen_probability"]
+        if not 0 <= chosen <= 1:
+            raise ValueError("Invalid chosen probability")
+        if token in ids:
+            if not math.isclose(chosen, probs[ids.index(token)], abs_tol=1e-7):
+                raise ValueError("Chosen probability disagrees with the ranked candidates")
+        elif chosen > probs[-1] + 1e-7:
+            raise ValueError("An omitted token outranks a saved candidate")
+        if item["source"] == "original":
+            originals.add(position)
+        else:
+            adjusted.add(position)
+
+    if not adjusted.issubset(originals):
+        raise ValueError("Adjusted predictions require the original predictions")
+    # Older records were saved without any prediction settings.
+    if "prediction_top_n" in settings:
+        count = len(reply) if settings["prediction_all_steps"] else min(1, len(reply))
+        if originals != set(range(count)):
+            raise ValueError("Missing or unexpected prediction positions")
+        if any(len(p["token_ids"]) > settings["prediction_top_n"] for p in predictions):
+            raise ValueError("More candidates than requested")
+
+
 class Storage:
     """One dataset folder and its database connection. Call close() when done."""
 
@@ -74,10 +143,10 @@ class Storage:
         self.db.row_factory = sqlite3.Row  # Look up columns by name.
         self.db.execute("PRAGMA foreign_keys = ON")
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0:
+        if version in (0, 1):  # New dataset, or upgrade the existing tables in place.
             schema = Path(__file__).with_name("storage.sql")
             self.db.executescript(schema.read_text(encoding="utf-8"))
-        elif version != 1:
+        elif version != 2:
             self.close()
             raise ValueError(f"Unsupported dataset version {version}")
 
@@ -167,6 +236,9 @@ class Storage:
         """, input_id)
         for field in ("input_ids", "attention_mask", "options", "details"):
             row[field] = json.loads(row[field])
+        _check_ids(row["input_ids"])
+        if not row["input_ids"] or row["attention_mask"] != [1] * len(row["input_ids"]):
+            raise ValueError(f"Invalid input IDs or attention mask in {input_id}")
         return row
 
     # 2. A new run is a new execution, even if its settings and seed are identical.
@@ -177,6 +249,10 @@ class Storage:
         Use source_layer, target_layer, steps, vector_norm and num_vectors.
         Additional settings such as learning_rate and power are saved as supplied.
         """
+        with self.db:
+            return self._insert_run(input_id, settings, seed)
+
+    def _insert_run(self, input_id, settings, seed):
         prompt = self.load_input(input_id)
         settings = settings.copy()  # Leave the caller's settings unchanged.
         settings.setdefault("orthogonality", "strict")
@@ -211,16 +287,15 @@ class Storage:
         if not positions:
             raise ValueError("No training tokens selected")
 
-        with self.db:
-            config_id = self._reuse("training_configs", "configuration_id", "C",
-                                    settings=_json(settings))
-            run_id = self._new_id("T")
-            self.db.execute("""
-                INSERT INTO training_runs (run_id, configuration_id, environment_id, model_id, seed)
-                VALUES (?, ?, ?, ?, ?)
-            """, (run_id, config_id, self._environment_id(), prompt["model_id"], seed))
-            self.db.execute("INSERT INTO training_prompts VALUES (?, ?, ?)",
-                            (run_id, input_id, _json(positions)))
+        config_id = self._reuse("training_configs", "configuration_id", "C",
+                                settings=_json(settings))
+        run_id = self._new_id("T")
+        self.db.execute("""
+            INSERT INTO training_runs (run_id, configuration_id, environment_id, model_id, seed)
+            VALUES (?, ?, ?, ?, ?)
+        """, (run_id, config_id, self._environment_id(), prompt["model_id"], seed))
+        self.db.execute("INSERT INTO training_prompts VALUES (?, ?, ?)",
+                        (run_id, input_id, _json(positions)))
         return run_id
 
     def load_training_run(self, run_id):
@@ -271,6 +346,17 @@ class Storage:
         checkpoints maps update numbers to vectors. objectives contains the
         score at every step, including the score before any optimizer update.
         """
+        created = []
+        try:
+            with self.db:
+                return self._insert_pair(run_id, vector_index, checkpoints, random_vector,
+                                         objectives, created)
+        except BaseException:
+            for file in created:
+                file.unlink(missing_ok=True)
+            raise
+
+    def _insert_pair(self, run_id, vector_index, checkpoints, random_vector, objectives, created):
         run = self.load_training_run(run_id)
         settings = run["settings"]
         steps = settings["steps"]
@@ -281,20 +367,37 @@ class Storage:
             raise ValueError("Missing or unexpected checkpoint steps")
         scores = _fp32(torch.as_tensor(objectives), (steps + 1,))
 
+        learned_id = self._new_id("V")
+        random_id = self._new_id("V")
+        # The control must exist before the learned row can refer to it.
+        self._save_vector(run, vector_index, random_id, {0: random_vector}, created)
+        self._save_vector(run, vector_index, learned_id, checkpoints, created,
+                          control_id=random_id, scores=scores)
+        return learned_id, random_id
+
+    def save_training_results(self, input_id, settings, *, seed, checkpoints, controls, scores):
+        """Commit the completed run and its vector pairs together.
+
+        A failed write must not leave a run with missing pairs. SQLite rolls back
+        its records. We remove only the files created by this attempted save.
+        """
+        count = settings["num_vectors"]
+        if not len(checkpoints) == len(controls) == len(scores) == count:
+            raise ValueError("Expected one set of results per vector")
         created = []
+        pairs = []
         try:
             with self.db:
-                learned_id = self._new_id("V")
-                random_id = self._new_id("V")
-                # The control must exist before the learned row can refer to it.
-                self._save_vector(run, vector_index, random_id, {0: random_vector}, created)
-                self._save_vector(run, vector_index, learned_id, checkpoints, created,
-                                  control_id=random_id, scores=scores)
+                run_id = self._insert_run(input_id, settings, seed)
+                for index in range(count):
+                    pair = self._insert_pair(run_id, index, checkpoints[index], controls[index],
+                                             scores[index], created)
+                    pairs.append(pair)
         except BaseException:
             for file in created:
                 file.unlink(missing_ok=True)
             raise
-        return learned_id, random_id
+        return run_id, pairs
 
     def _save_vector(self, run, index, vector_id, checkpoints, created, *,
                      control_id=None, scores=None):
@@ -322,10 +425,14 @@ class Storage:
 
     def _checkpoint(self, vector_id, step):
         # With no step selected, return the last saved vector. A control has step 0 only.
-        return self._one("""
+        row = self._one("""
             SELECT * FROM vectors JOIN vector_checkpoints USING (vector_id)
             WHERE vector_id = ? AND (? IS NULL OR step = ?) ORDER BY step DESC LIMIT 1
         """, vector_id, step, step)
+        # All checkpoints have the same norm, so a norm check cannot detect a swapped key.
+        if row["tensor_key"] != f"step_{row['step']}":
+            raise ValueError(f"Wrong checkpoint key for {vector_id} at step {row['step']}")
+        return row
 
     def load_vector(self, vector_id, step=None):
         row = self._checkpoint(vector_id, step)
@@ -343,7 +450,7 @@ class Storage:
                          visible_text, raw_text, generated_token_ids, stop_reason,
                          vector_id=None, baseline_observation_id=None, strength=None,
                          step=None, application_layer=None, generation_seed=None,
-                         positions=None, token_texts=None):
+                         positions=None, token_texts=None, predictions=(), first_token_jsd=None):
         """Save one generation. Omit the vector and baseline IDs for an unsteered reply.
 
         Pass the effective generation settings, including max_new_tokens and
@@ -351,6 +458,8 @@ class Storage:
         The token IDs are the generated suffix only, including any stop token.
         Residuals default to the last prompt token. For a 3D capture, pass the
         absolute positions in the same order as the tensor's middle dimension.
+        Predictions use zero-based reply positions. first_token_jsd compares
+        the full original distributions of this reply and its baseline.
         """
         prompt = self.load_input(input_id)
         _check_ids(generated_token_ids)
@@ -361,6 +470,8 @@ class Storage:
             raise ValueError("Record the generation seed when sampling")
 
         if vector_id is None:
+            if first_token_jsd is not None:
+                raise ValueError("An unsteered trial has no baseline comparison")
             if any(v is not None for v in (baseline_observation_id, step, application_layer)):
                 raise ValueError("An unsteered trial has no parent baseline, checkpoint or layer")
             if strength not in (None, 0):
@@ -409,6 +520,17 @@ class Storage:
 
                 self._save_response(obs_id, visible_text, raw_text, generated_token_ids,
                                     stop_reason, generation_settings)
+                # Commit the scores and comparison in the same transaction as the reply.
+                self._save_predictions(obs_id, predictions, generated_token_ids, generation_settings)
+                if baseline_observation_id is not None:
+                    fields = self._comparison_fields(obs_id, baseline_observation_id,
+                                                     generated_token_ids, visible_text, first_token_jsd)
+                    self.db.execute("""
+                        INSERT INTO comparisons VALUES (
+                            :observation_id, :first_token_jsd, :common_prefix_length, :first_difference,
+                            :baseline_token_id, :steered_token_id, :identical_tokens, :identical_text
+                        )
+                    """, fields)
                 self._save_residuals(obs_id, prompt, generated_token_ids, residuals,
                                      positions, token_texts, created)
         except BaseException:
@@ -428,22 +550,38 @@ class Storage:
             raise ValueError("Expected an unsteered baseline with matching input and generation")
 
     def _save_response(self, obs_id, text, raw, ids, reason, settings):
-        limit = settings["max_new_tokens"]
-        if len(ids) > limit or (reason == "length" and len(ids) != limit):
-            raise ValueError("Response length conflicts with the token limit")
-        stops = settings.get("eos_token_id")
-        if not isinstance(stops, list):
-            stops = [stops]
-        stop_id = ids[-1] if ids and ids[-1] in stops else None
-        if any(token in stops for token in ids[:-1]):
-            raise ValueError("Generated tokens continue after a stop token")
-        if (reason == "eos") != (stop_id is not None):
-            raise ValueError("Stop reason disagrees with the final stop token")
-
+        stop_id = _check_stop(ids, reason, settings)
         self.db.execute("""
             INSERT INTO responses VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (obs_id, text, raw, _json(ids), ids[0] if ids else None, len(ids),
               reason, stop_id, not text.strip(), reason == "length"))
+
+    def _save_predictions(self, obs_id, predictions, ids, settings):
+        _check_predictions(predictions, ids, settings)
+        for item in predictions:
+            self.db.execute("""
+                INSERT INTO token_predictions VALUES (?, ?, ?, ?, ?, ?)
+            """, (obs_id, item["position"], item["source"], item["chosen_probability"],
+                  _json(item["token_ids"]), _json(item["probabilities"])))
+
+    def _comparison_fields(self, obs_id, baseline_id, ids, text, jsd):
+        # Compare generated IDs, including stop tokens. One sequence may end first.
+        baseline = self._one("SELECT * FROM responses WHERE observation_id = ?", baseline_id)
+        original = json.loads(baseline["generated_token_ids"])
+        shared = 0
+        for old, new in zip(original, ids):
+            if old != new:
+                break
+            shared += 1
+
+        identical = original == ids
+        return dict(
+            observation_id=obs_id, first_token_jsd=jsd, common_prefix_length=shared,
+            first_difference=None if identical else shared,
+            baseline_token_id=original[shared] if shared < len(original) else None,
+            steered_token_id=ids[shared] if shared < len(ids) else None,
+            identical_tokens=identical, identical_text=baseline["visible_text"] == text,
+        )
 
     def _save_residuals(self, obs_id, prompt, generated, residuals, positions, pieces, created):
         # Row 0 is the input to block 0. The final row precedes final normalization.
@@ -497,6 +635,19 @@ class Storage:
         row["positions"] = [dict(item) for item in self.db.execute("""
             SELECT * FROM residual_positions WHERE observation_id = ? ORDER BY tensor_index
         """, (observation_id,))]
+        # Old trials that predate score capture have an empty list and no comparison.
+        row["predictions"] = []
+        for item in self.db.execute("""
+            SELECT position, source, chosen_probability, token_ids, probabilities
+            FROM token_predictions WHERE observation_id = ? ORDER BY position, source DESC
+        """, (observation_id,)):
+            prediction = dict(item)
+            prediction["token_ids"] = json.loads(item["token_ids"])
+            prediction["probabilities"] = json.loads(item["probabilities"])
+            row["predictions"].append(prediction)
+        comparison = self.db.execute("SELECT * FROM comparisons WHERE observation_id = ?",
+                                     (observation_id,)).fetchone()
+        row["comparison"] = dict(comparison) if comparison else None
         row["residuals"] = self.load_residuals(observation_id)
         return row
 
@@ -544,6 +695,15 @@ class Storage:
 
         for row in self.db.execute("SELECT run_id FROM training_runs"):
             run = self.load_training_run(row["run_id"])
+            prompt = self.load_input(run["input_id"])
+            positions = list(range(len(prompt["input_ids"])))
+            selection = run["settings"]["target_tokens"]
+            if isinstance(selection, slice):
+                positions = positions[selection]
+            elif selection != "all":
+                positions = selection
+            if run["model_id"] != prompt["model_id"] or run["target_positions"] != positions:
+                raise ValueError(f"Training input or target position mismatch in {run['run_id']}")
             # Check each group separately. A control can equal a learned vector.
             self._check_vectors(run, "learned")
             self._check_vectors(run, "random")
@@ -561,6 +721,11 @@ class Storage:
                 SELECT * FROM vectors WHERE run_id = ? AND vector_index = ? AND kind = ?
             """, run["run_id"], index, kind)
             data = self._read(record)
+            keys = {f"step_{step}" for step in steps}
+            if kind == "learned":
+                keys.add("objectives")
+            if set(data) != keys:
+                raise ValueError(f"Unexpected checkpoint data in {record['vector_id']}")
             if kind == "learned":
                 _fp32(data["objectives"], (settings["steps"] + 1,))
             for step in steps:
@@ -582,12 +747,16 @@ class Storage:
     def _check_trial(self, trial):
         obs_id = trial["observation_id"]
         if trial["condition"] == "unsteered":
-            if trial["vector_id"] is not None:
+            if trial["vector_id"] is not None or trial["comparison"] is not None:
                 raise ValueError(f"Unexpected steering on baseline {obs_id}")
         else:
             self._check_baseline(trial["baseline_observation_id"], trial["input_id"],
                                  trial["generation_settings"], trial["generation_seed"])
             vector = self._checkpoint(trial["vector_id"], trial["step"])
+            source = self.load_training_run(vector["run_id"])
+            if (source["model_id"] != trial["input"]["model_id"]
+                    or not 0 <= trial["application_layer"] < trial["input"]["num_layers"]):
+                raise ValueError(f"Wrong model or steering layer in {obs_id}")
             applied = abs(trial["strength"]) * vector["magnitude"]
             if (trial["condition"] != vector["kind"]
                     or not math.isclose(applied, trial["applied_magnitude"])):
@@ -599,10 +768,34 @@ class Storage:
         if len(reply) != trial["generated_count"] or first_id != trial["first_token_id"]:
             raise ValueError(f"Incorrect response metadata in {obs_id}")
 
+        settings = trial["generation_settings"]
+        stop_id = _check_stop(reply, trial["stop_reason"], settings)
+        if (stop_id != trial["stop_token_id"] or trial["empty"] != (not trial["visible_text"].strip())
+                or trial["truncated"] != (trial["stop_reason"] == "length")):
+            raise ValueError(f"Wrong stop or truncation metadata in {obs_id}")
+        _check_predictions(trial["predictions"], reply, settings)
+
+        # The full original distributions are intentionally transient. Verify
+        # the stored comparison against both replies without recomputing JSD.
+        comparison = trial["comparison"]
+        if comparison is not None:
+            expected = self._comparison_fields(obs_id, trial["baseline_observation_id"], reply,
+                                               trial["visible_text"], comparison["first_token_jsd"])
+            if comparison != expected:
+                raise ValueError(f"Incorrect token comparison in {obs_id}")
+        elif trial["baseline_observation_id"] and "prediction_top_n" in settings:
+            raise ValueError(f"Missing token comparison in {obs_id}")
+
         tokens = prompt["input_ids"] + reply
-        for item in trial["positions"]:
-            if item["token_id"] != tokens[item["position"]]:
+        for index, item in enumerate(trial["positions"]):
+            position = item["position"]
+            origin = "prompt" if position < len(prompt["input_ids"]) else "generated"
+            if (item["tensor_index"] != index or not 0 <= position < len(tokens)
+                    or item["origin"] != origin or item["token_id"] != tokens[position]):
                 raise ValueError(f"Wrong residual token in {obs_id}")
+        if trial["residuals"].ndim == 2 and trial["positions"]:
+            if trial["positions"][0]["position"] != len(prompt["input_ids"]) - 1:
+                raise ValueError(f"Wrong final prompt position in {obs_id}")
 
         rows = prompt["num_layers"] + 1
         width = prompt["hidden_size"]

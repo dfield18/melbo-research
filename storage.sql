@@ -1,17 +1,18 @@
--- The storage layer creates these tables once, in a new private dataset.
+-- The same script creates a fresh dataset or adds the two version 2 tables
+-- to a version 1 dataset. Existing records stay in place.
 -- SQLite stores IDs and metadata. The numerical arrays live in Safetensors.
 -- START HERE: observations links the inputs, the intervention and the response.
 
 BEGIN;
 
 -- Counters survive a restart. Deleting a record never frees its ID for reuse.
-CREATE TABLE counters (
+CREATE TABLE IF NOT EXISTS counters (
     prefix TEXT PRIMARY KEY,
     last_number INTEGER NOT NULL
 );
 
 -- One model revision can be used with many prompts.
-CREATE TABLE models (
+CREATE TABLE IF NOT EXISTS models (
     model_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     revision TEXT NOT NULL,
@@ -21,7 +22,7 @@ CREATE TABLE models (
     UNIQUE (name, revision)
 );
 
-CREATE TABLE prompts (
+CREATE TABLE IF NOT EXISTS prompts (
     prompt_id TEXT PRIMARY KEY,
     original_text TEXT NOT NULL,
     category TEXT NOT NULL,
@@ -30,7 +31,7 @@ CREATE TABLE prompts (
 );
 
 -- A single question can have different templates and token IDs on different models.
-CREATE TABLE prompt_inputs (
+CREATE TABLE IF NOT EXISTS prompt_inputs (
     input_id TEXT PRIMARY KEY,
     prompt_id TEXT NOT NULL REFERENCES prompts,
     model_id TEXT NOT NULL REFERENCES models,
@@ -42,24 +43,24 @@ CREATE TABLE prompt_inputs (
 );
 
 -- These three tables store complete, reusable JSON settings snapshots.
-CREATE TABLE environments (
+CREATE TABLE IF NOT EXISTS environments (
     environment_id TEXT PRIMARY KEY,
     settings TEXT UNIQUE NOT NULL
 );
 
-CREATE TABLE training_configs (
+CREATE TABLE IF NOT EXISTS training_configs (
     configuration_id TEXT PRIMARY KEY,
     settings TEXT UNIQUE NOT NULL
 );
 
-CREATE TABLE generation_configs (
+CREATE TABLE IF NOT EXISTS generation_configs (
     generation_config_id TEXT PRIMARY KEY,
     settings TEXT UNIQUE NOT NULL
 );
 
 -- Different seeds can share a configuration. Training and evaluation inputs
 -- are linked independently so we can later test transfer to another prompt.
-CREATE TABLE training_runs (
+CREATE TABLE IF NOT EXISTS training_runs (
     run_id TEXT PRIMARY KEY,
     configuration_id TEXT NOT NULL REFERENCES training_configs,
     environment_id TEXT NOT NULL REFERENCES environments,
@@ -68,7 +69,7 @@ CREATE TABLE training_runs (
     created_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE training_prompts (
+CREATE TABLE IF NOT EXISTS training_prompts (
     run_id TEXT NOT NULL REFERENCES training_runs,
     input_id TEXT NOT NULL REFERENCES prompt_inputs,
     target_positions TEXT NOT NULL,
@@ -76,7 +77,7 @@ CREATE TABLE training_prompts (
 );
 
 -- The learned vector points to its own control in the SAME run and index.
-CREATE TABLE vectors (
+CREATE TABLE IF NOT EXISTS vectors (
     vector_id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL REFERENCES training_runs,
     vector_index INTEGER NOT NULL CHECK (vector_index >= 0),
@@ -94,7 +95,7 @@ CREATE TABLE vectors (
     CHECK (random_control_id IS NULL OR random_control_id != vector_id)
 );
 
-CREATE TABLE vector_checkpoints (
+CREATE TABLE IF NOT EXISTS vector_checkpoints (
     vector_id TEXT NOT NULL REFERENCES vectors,
     step INTEGER NOT NULL CHECK (step >= 0),
     tensor_key TEXT NOT NULL,
@@ -103,7 +104,7 @@ CREATE TABLE vector_checkpoints (
 );
 
 -- One row per completed trial, even if the same text was generated before.
-CREATE TABLE observations (
+CREATE TABLE IF NOT EXISTS observations (
     observation_id TEXT PRIMARY KEY,
     input_id TEXT NOT NULL REFERENCES prompt_inputs,
     generation_config_id TEXT NOT NULL REFERENCES generation_configs,
@@ -119,7 +120,7 @@ CREATE TABLE observations (
 
 -- Baselines have no layer or vector rows. The layer is where we applied the
 -- vector, which may differ from the block where we trained it.
-CREATE TABLE observation_layers (
+CREATE TABLE IF NOT EXISTS observation_layers (
     observation_id TEXT NOT NULL REFERENCES observations,
     application_layer INTEGER NOT NULL,
     steering_tokens TEXT NOT NULL,
@@ -127,7 +128,7 @@ CREATE TABLE observation_layers (
     PRIMARY KEY (observation_id, application_layer)
 );
 
-CREATE TABLE observation_vectors (
+CREATE TABLE IF NOT EXISTS observation_vectors (
     observation_id TEXT NOT NULL,
     application_layer INTEGER NOT NULL,
     vector_id TEXT NOT NULL,
@@ -138,7 +139,7 @@ CREATE TABLE observation_vectors (
     FOREIGN KEY (vector_id, step) REFERENCES vector_checkpoints
 );
 
-CREATE TABLE responses (
+CREATE TABLE IF NOT EXISTS responses (
     observation_id TEXT PRIMARY KEY REFERENCES observations,
     visible_text TEXT NOT NULL,
     raw_text TEXT NOT NULL,
@@ -153,7 +154,7 @@ CREATE TABLE responses (
 
 -- Each file uses the same layer order as residuals.py. A saved position
 -- counts from the start of the formatted input, including special tokens.
-CREATE TABLE residuals (
+CREATE TABLE IF NOT EXISTS residuals (
     observation_id TEXT PRIMARY KEY REFERENCES observations,
     path TEXT UNIQUE NOT NULL,
     sha256 TEXT NOT NULL,
@@ -163,7 +164,7 @@ CREATE TABLE residuals (
     capture_mode TEXT NOT NULL
 );
 
-CREATE TABLE residual_positions (
+CREATE TABLE IF NOT EXISTS residual_positions (
     observation_id TEXT NOT NULL REFERENCES residuals,
     tensor_index INTEGER NOT NULL,
     position INTEGER NOT NULL,
@@ -175,7 +176,7 @@ CREATE TABLE residual_positions (
 );
 
 -- Preserve each review, including corrections. Keep the original observation.
-CREATE TABLE evaluations (
+CREATE TABLE IF NOT EXISTS evaluations (
     evaluation_id TEXT PRIMARY KEY,
     observation_id TEXT NOT NULL REFERENCES observations,
     stage TEXT NOT NULL CHECK (stage IN ('independent', 'comparison')),
@@ -187,7 +188,7 @@ CREATE TABLE evaluations (
 
 -- A view is a saved query. It links identical replies to the same grade,
 -- including repeats saved later. A comparison also needs the same baseline.
-CREATE VIEW observation_evaluations AS
+CREATE VIEW IF NOT EXISTS observation_evaluations AS
 SELECT trial.observation_id, grade.evaluation_id
 FROM evaluations AS grade
 JOIN observations AS original ON original.observation_id = grade.observation_id
@@ -199,7 +200,32 @@ JOIN responses AS candidate ON candidate.observation_id = trial.observation_id
 WHERE reply.visible_text = candidate.visible_text
   AND (grade.stage = 'independent' OR trial.baseline_observation_id = original.baseline_observation_id);
 
-CREATE INDEX observations_by_input ON observations (input_id);
+CREATE INDEX IF NOT EXISTS observations_by_input ON observations (input_id);
 
-PRAGMA user_version = 1;
+-- Version 2. Store only the top candidates, in rank order, for each measured
+-- reply position. The original distribution can differ from the adjusted one.
+CREATE TABLE IF NOT EXISTS token_predictions (
+    observation_id TEXT NOT NULL REFERENCES responses,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    source TEXT NOT NULL CHECK (source IN ('original', 'adjusted')),
+    chosen_probability REAL NOT NULL CHECK (chosen_probability BETWEEN 0 AND 1),
+    token_ids TEXT NOT NULL,
+    probabilities TEXT NOT NULL,
+    PRIMARY KEY (observation_id, position, source)
+);
+
+-- The observation already links to its unsteered baseline. Matching token
+-- sequences have no first differing position, even if steering changed the scores.
+CREATE TABLE IF NOT EXISTS comparisons (
+    observation_id TEXT PRIMARY KEY REFERENCES responses,
+    first_token_jsd REAL CHECK (first_token_jsd BETWEEN 0 AND 1),
+    common_prefix_length INTEGER NOT NULL,
+    first_difference INTEGER,
+    baseline_token_id INTEGER,
+    steered_token_id INTEGER,
+    identical_tokens INTEGER NOT NULL,
+    identical_text INTEGER NOT NULL
+);
+
+PRAGMA user_version = 2;
 COMMIT;

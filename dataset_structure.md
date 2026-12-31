@@ -90,7 +90,7 @@ Link experiments to existing runs and observations through `experiment_training_
 | `vectors` | One learned or random vector, e.g. V00001. Store run, zero-based index, type, paired `random_control_id` on learned vectors, magnitude and file path. |
 | `vector_checkpoints` | One saved state identified by vector ID and step, with tensor key and measured norm. |
 
-**Starting settings.** [config.py](config.py) currently selects Qwen2.5-1.5B-Instruct, source block 7 and target block input 20. Read the layer settings for the selected model. Defaults are six vectors, seed 325, 300 AdamW steps, learning rate 0.001 and L2 magnitude 1.0. Save all effective optimizer settings. Train the vectors while keeping model weights frozen.
+**Starting settings.** [config.py](config.py) currently selects Qwen2.5-1.5B-Instruct, source block 7 and target block input 20. Read the layer settings for the selected model. `train_vectors()` defaults to six learned vectors and six matched controls. The smaller `experiment.py` pilot defaults to one pair. Both start with seed 325, 300 AdamW steps, learning rate 0.001 and L2 magnitude 1.0. Save all effective optimizer settings. Train the vectors while keeping model weights frozen.
 
 **Objective.** For the current single prompt, subtract the baseline residuals from the steered residuals. Take the L2 norm over selected tokens for each hidden dimension, then the L4 norm over those results. Default to all prompt tokens and one target of weight 1.0. Record the exact formula and order of operations for alternatives, including the meaning of `p` and `q`, token and prompt weights, averaging before measuring change, and multiple target layers. Save resolved token indices for each input.
 
@@ -268,11 +268,16 @@ Verify the remote revision, ordinary file contents and availability of the expec
 
 ## What the code already does
 
-| Existing code | What the dataset pipeline still needs to add |
-|---|---|
-| [models.py](models.py) and [prompts.py](prompts.py) load a pinned model and format text. | Record environment, rendered input and model snapshots. |
-| [melbo.py](melbo.py) returns final learned vectors, paired controls and score histories for a single prompt and target. | Capture step 0 and intermediate states during training, persist progress and support additional training objectives. |
-| [inference.py](inference.py) returns prompt plus reply IDs from `generate_token_ids()`. Its `generate()` returns visible text. | Save the original suffix, stopping information and scores during generation. Re-encoding visible text can lose special tokens. |
-| [steering.py](steering.py) applies one temporary bias and [residuals.py](residuals.py) captures the last or all prompt positions. | Persist raw captures and implement flexible steering, additional token selections and replays. |
+Start with [run_experiment()](experiment.py). By default, one prompt produces three observations at a single steering strength of 1.0. The unsteered baseline is shared by the random control and learned vector. Additional strengths reuse that baseline and the same saved vectors.
 
-The first end-to-end pilot can use the existing single-prompt, single-layer path. Check that one baseline and one matched pair can be traced from their inputs through their grades and residuals to a verified backup before scaling up.
+| File | What the pilot records |
+|---|---|
+| [models.py](models.py), [prompts.py](prompts.py) and [experiment.py](experiment.py) | The model revision, environment, original and formatted prompt, token IDs and attention mask. The runner formats and tokenizes once. |
+| [melbo.py](melbo.py) | The training settings, seed, learned vectors, matched random controls and objective histories. At 300 updates, each learned vector has 11 checkpoints and 301 objective values. |
+| [inference.py](inference.py) | Visible and raw text, generated IDs, stop information and generation settings. By default the pilot saves the top 10 original predictions for the first reply token and adjusted predictions when the scores differ. |
+| [steering.py](steering.py), [residuals.py](residuals.py) and [experiment.py](experiment.py) | The applied strength, raw residuals for the final formatted prompt token at every layer, first-token JSD and where the two replies first differ. |
+| [storage.py](storage.py) and [storage.sql](storage.sql) | SQLite records and FP32 Safetensors files. The runner saves a training run and all its pairs together. It saves each completed generation separately so earlier replies survive a later generation error. |
+
+**Local QA.** Run `python -m unittest -v test_storage test_experiment` with the project dependencies installed. These tests use small CPU stand-ins and temporary data. A real checkpoint still needs a GPU test.
+
+**Before scaling.** `check_dataset()` verifies saved records and files. It cannot tell whether every planned trial ran. Batch planning, automatic recovery, cost checks, verified backups and the complete grading workflow remain separate work. For the first GPU pilot, check that a baseline and one matched pair can be reloaded and traced back to the exact prompt, settings, vectors and residuals.
