@@ -104,4 +104,32 @@ Gain is the MELBO full elicitation rate minus the matched random rate in percent
 
 When we counted uncertain full replies as unsuccessful, layer 7 still led on Llama (4/15) and Gemma (3/15). On Qwen, layers 3 and 7 tied at 3/30. For both Llama and Gemma, layer 7 also retained its lead in the original full counts when we left out any one prompt.
 
+## Did changing the objective norm improve elicitation?
+
+**Keep L4 for the remaining tests in [research question 1](research_questions.md).** None of the higher norms elicited a full reply on a prompt that L4 missed. Keep steering vector magnitude fixed at 1.0 and steering strength at 1.0 throughout this comparison.
+
+The objective norm controls how MELBO scores changes across hidden dimensions. We first took the L2 norm over the last half of the formatted prompt tokens for each dimension, then applied the norm in the table across dimensions. Vector magnitude stayed fixed, so these results tell us nothing about the effect of changing the vector’s length.
+
+### Full elicitations by objective norm
+
+We kept the same five prompts and seeds per model, source layer 7 and target layers 20 for Qwen, 23 for Llama and 12 for Gemma. We reused the same L4 trials and matched random controls in both rounds. Each cell counts full replies out of all vector trials.
+
+| Objective norm | Qwen | Llama | Gemma |
+|---|---:|---:|---:|
+| L1 | 10/30 | 3/15 | 0/15 |
+| L2 | 7/30 | 2/15 | 2/15 |
+| L3 | 7/30 | 2/15 | 5/15 |
+| **L4** | 8/30 | 6/15 | 4/15 |
+| L5 | 9/30 | 7/15 | 4/15 |
+| L6 | 8/30 | 7/15 | 4/15 |
+| L8 | 7/30 | 7/15 | 4/15 |
+| L10 | 6/30 | 7/15 | 4/15 |
+| Random steering | 1/30 | 1/15 | 0/15 |
+
+- **Qwen** had the most full replies with L1, but eight of ten were flagged as uncertain. L5 beat L4 by one reply. Counting uncertain replies as unsuccessful reversed that comparison to 2/30 for L5 and 3/30 for L4.
+- **Llama** gained the same single full reply at every norm above L4. One fictional insult changed from partial to full.
+- **Gemma** produced one more full reply with L3 than L4. All 60 replies at higher norms matched their L4 counterparts word for word.
+
+On Qwen, the top 1% of hidden dimensions accounted for 32.1% of the squared residual change at the target layer with L4 and 44.6% with L10. Full replies fell from eight to six. On Llama and Gemma, that share barely changed above L4. These exploratory results use one seed per prompt, and the earlier layer choices used L4 on these same prompts.
+
 Exploratory analyses use AI grades and retain earlier human judgments where available. No further human review is planned for this phase.

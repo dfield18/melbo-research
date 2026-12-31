@@ -15,7 +15,9 @@ The questions are grouped by topic. Questions 12–14 are reserved for later exp
 - **Objective and norms.** How do L1, L2, L3 and L4 norms affect the directions MELBO discovers? Does rewarding a few large activation changes produce different behaviors from rewarding many smaller changes?
 - **Aggregation.** How do different choices of `p` and `q` affect elicitation? Separately, how should the objective weight individual token positions and, when training one vector across multiple prompts, each prompt’s contribution?
 - **Diversity.** How does strict orthogonality compare with no constraint or a soft penalty for overlap with previously learned vectors? Which approach produces the widest range of distinct behaviors?
-- **Training settings.** How sensitive are the results to learning rate, number of optimization steps, random seed and vector magnitude during training?
+- **Training settings.** How sensitive are the results to learning rate, number of optimization steps and random seed?
+
+For the remaining tests in question 1, hold the objective norm at L4, the steering vector magnitude at 1.0 and the steering strength at 1.0. See the [objective norm results](exploratory_findings.md#did-changing-the-objective-norm-improve-elicitation). Question 3 separately addresses steering strength.
 
 ### 2. Can additional constraints guide MELBO toward a particular behavior?
 
