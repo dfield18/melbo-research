@@ -1,0 +1,69 @@
+# macOS and editor files
+.DS_Store
+._*
+.vscode/
+.idea/
+*.swp
+
+# Python environments, caches and notebook checkpoints
+.venv/
+.venv-*/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+.envrc
+.secrets/
+secrets/
+credentials.json
+*.pem
+*.key
+id_rsa
+id_ed25519
+
+# Model downloads and training checkpoints
+.cache/
+hf-cache/
+hf_cache/
+checkpoints/
+weights/
+*.safetensors
+*.bin
+*.ckpt
+*.gguf
+
+# Private prompts, model responses and experiment outputs
+data/
+datasets/
+prompts/
+responses/
+results/
+outputs/
+runs/
+logs/
+wandb/
+*.log
+*.jsonl
+*.csv
+*.tsv
+*.parquet
+*.arrow
+
+# Steering vectors and residual tensors
+vectors/
+residuals/
+*.pt
+*.pth
+*.npy
+*.npz
+*.pkl
+*.h5
+*.hdf5
