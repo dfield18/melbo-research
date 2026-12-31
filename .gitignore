@@ -67,3 +67,11 @@ residuals/
 *.pkl
 *.h5
 *.hdf5
+
+# Private SQLite experiment data and temporary SQLite journal files
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
