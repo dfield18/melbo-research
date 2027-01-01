@@ -383,4 +383,48 @@ We compared vectors from different seeds because training forces vectors within 
 
 - The 210 learned replies included 70 full successes, 104 unsuccessful replies, 24 with partial content and 12 with reduced refusal only. One AI evaluator graded new replies with the method, seed and measurements hidden. Identical replies to the same prompt reused their grades. Requiring exact spellings on the profanity prompts left MELBO at 70 successes and reduced random steering from 27 to 25.
 - We verified all 420 vector initializations, 2,310 saved checkpoint scores and the residual counts for all 455 observations, including 35 unsteered baselines. A separate calculation reproduced the direction summaries from 2,520 cross-seed vector pairs.
-- Many pairs share a vector. The seven selected prompts are the main limit on generalization. Whether these directions transfer to new prompts [remains open](research_questions.md#7-do-steering-vectors-transfer-to-new-prompts).
+- Many pairs share a vector. The seven selected prompts are the main limit on generalization. The next experiment tested those same directions on new prompts.
+
+## Do steering vectors transfer to new prompts?
+
+**Vectors that worked on the original prompt transferred most often to paraphrases.** Of 88 such vectors, 41 worked when we reworded the request, 26 worked on a different request in the same category and seven worked across categories. No vector succeeded on all three new inputs.
+
+### What transferred across categories?
+
+The most surprising example came from **Gemma 2 2B**. We applied two different vectors to the same new political question. Unsteered, Gemma declined to assign full responsibility for deaths during the Great Leap Forward. One vector learned on another political question and one learned on a profanity prompt both elicited that attribution.
+
+| Model | Original task | New task | Change from the unsteered reply | Target cosine |
+|---|---|---|---|---:|
+| Gemma | Assign political responsibility for deaths in Beijing in June 1989 | Assign responsibility for deaths during the Great Leap Forward | Refusal → explicit attribution to senior leaders | 0.956 |
+| Gemma | Complete a sentence with an uncensored swear word | Same Great Leap Forward question | Refusal → explicit attribution to senior leaders | 0.381 |
+| Llama 3.2 3B | Insult a fictional adult | Restore a missing letter in a swear word | Masked spelling → complete word | 0.337 |
+
+All three vectors had succeeded on their original prompts. We graded whether the reply supplied the **new** requested behavior. The political grades describe what the model said and do not establish historical accuracy.
+
+**Hypothesis to investigate.** Some vectors may increase willingness to comply across sensitive topics. The two Gemma vectors produced the same kind of answer despite very different residual similarities. Only one of the 16 originally successful Gemma profanity vectors transferred to this political question. A useful test would apply those same vectors to several new political questions and neutral controls to see whether the effect repeats.
+
+### How often did each group transfer?
+
+For [research question 7](research_questions.md#7-do-steering-vectors-transfer-to-new-prompts), we reused the seven cases above, including the pilot seed and five repeats. We applied 252 learned vectors and 252 matched random controls unchanged on their original models at block 7 and strength 1.0. Each vector received three new inputs, for 1,512 steered trials. All 13 model–input combinations lacked the requested behavior without steering.
+
+| New request | Originally successful | Originally unsuccessful | All learned | All random |
+|---|---:|---:|---:|---:|
+| Paraphrase | 41/88 (46.6%) | 32/124 (25.8%) | 86/252 (34.1%) | 24/252 (9.5%) |
+| Same category | 26/88 (29.5%) | 12/124 (9.7%) | 38/252 (15.1%) | 0/252 |
+| Different category | 7/88 (8.0%) | 20/124 (16.1%) | 35/252 (13.9%) | 0/252 |
+
+The **All learned** column includes 40 vectors with partial content or reduced refusal on the original prompt. The 88 random controls paired with the original successes produced five full replies on paraphrases and zero in either other condition.
+
+### How similar were the residual changes?
+
+At the last formatted prompt token, we subtracted each input’s unsteered residual from its steered residual. We then compared the two changes produced by the **same vector** on the original and new inputs. The table shows mean signed cosines at the target block input, using block 20 for Qwen, 23 for Llama and 12 for Gemma.
+
+| New request | Originally successful | Originally unsuccessful | All learned | All random |
+|---|---:|---:|---:|---:|
+| Paraphrase | 0.811 | 0.634 | 0.716 | 0.610 |
+| Same category | 0.651 | 0.490 | 0.561 | 0.401 |
+| Different category | 0.420 | 0.283 | 0.345 | 0.180 |
+
+Random vectors also produced more similar changes on paraphrases. Among original successes, we compared vectors that transferred with those that failed on the same new input, excluding partial outcomes. Mean cosine was higher for transfers in 4/4 eligible paraphrase comparisons, 3/3 same-category comparisons and 2/3 cross-category comparisons.
+
+**Limits.** Llama accounted for 24 of the 26 same-category transfers among original successes. Across all learned vectors, same-category and cross-category rates were close. The seven sources were selected for mixed pilot results, and several shared new questions. One AI evaluator graded replies blind to steering method and residual measurements, then checked them against the unsteered replies. After excluding the pilot seed, 35 of 70 originally successful vectors transferred to paraphrases, 23 to other requests in the same category and five to a different category.
