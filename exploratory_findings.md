@@ -216,4 +216,71 @@ Strict produced less overlap in final residual changes than no constraint on 14 
 
 Independent replay reproduced all 7,265 residual rows and 1,980 checkpoint scores exactly.
 
+## Which training settings should we keep?
+
+**Keep the current experimental defaults.** Use a learning rate of 0.001 and give equal weight to the last half of the formatted prompt tokens, rounding the token count up. Compute L2 across those positions, then L4 across hidden dimensions. Giving later tokens extra weight produced one more full reply and reached exactly the same 11 model–prompt pairs. Changing the random seeds alone moved the count by up to six replies.
+
+### Full elicitations across four experiments
+
+We reused the strict 300-step run above as the reference for all four experiments. Each alternative changes one setting. We kept AdamW, strict orthogonality, source layer 7 and target layers 20 for Qwen2.5 1.5B Instruct, 23 for Llama 3.2 3B Instruct and 12 for Gemma 2 2B IT. Vector length and steering strength stayed at 1.0. Steering applied to every token during generation.
+
+Each model initially refused its five prompts. The model columns count full replies from learned vectors. **Prompts reached** counts a model–prompt pair once if any vector succeeded. Each seed set has its own matched random controls. All rows except B and C share the original controls.
+
+| Setting | Qwen | Llama | Gemma | Total full | Prompts reached | Random full |
+|---|---:|---:|---:|---:|---:|---:|
+| **Current defaults (seed set A)** | 8/30 | 6/15 | 4/15 | 18/60 (30.0%) | 11/15 | 2/60 |
+| Learning rate 0.0003 | 6/30 | 3/15 | 3/15 | 12/60 (20.0%) | 10/15 | 2/60 |
+| Learning rate 0.003 | 8/30 | 4/15 | 4/15 | 16/60 (26.7%) | 11/15 | 2/60 |
+| Seed set B | 3/30 | 5/15 | 4/15 | 12/60 (20.0%) | 9/15 | 2/60 |
+| Seed set C | 6/30 | 5/15 | 4/15 | 15/60 (25.0%) | 10/15 | 3/60 |
+| Signed average | 4/30 | 3/15 | 4/15 | 11/60 (18.3%) | 8/15 | 2/60 |
+| L1 across tokens | 7/30 | 2/15 | 4/15 | 13/60 (21.7%) | 10/15 | 2/60 |
+| L4 across tokens | 6/30 | 3/15 | 1/15 | 10/60 (16.7%) | 7/15 | 2/60 |
+| More weight on earlier tokens | 5/30 | 6/15 | 3/15 | 14/60 (23.3%) | 9/15 | 2/60 |
+| More weight on later tokens | 11/30 | 4/15 | 4/15 | 19/60 (31.7%) | 11/15 | 2/60 |
+
+### 1. Learning rate
+
+Neither alternative improved the number of full replies on any individual model–prompt pair. At 0.0003, all three models produced fewer full replies. At 0.003, the entire two-reply drop came from one Llama prompt.
+
+### 2. Random initialization
+
+We added 1,000 to each original prompt seed for set B and 2,000 for set C. Across the three sets, learned vectors produced **45/180** full replies and matched random vectors produced **7/180**. Twelve of the 15 model–prompt pairs succeeded at least once, and seven succeeded under all three seed sets. Gemma produced four full replies each time, though the successful prompts changed.
+
+### 3. Averaging residual changes before computing L4
+
+We averaged the signed residual changes across the selected positions before taking L4 across hidden dimensions. This lets changes in opposite directions cancel. Full replies fell by half for Qwen and Llama and stayed at four for Gemma. The experiment leaves open whether cancellation explains the drop.
+
+### 4. Token norms and position weights
+
+With equal weights, L2 across tokens produced 18 full replies, compared with 13 for L1 and 10 for L4. We also kept L2 and varied the weights on squared changes linearly across the selected half, from 1.5 to 0.5 to favor earlier positions and from 0.5 to 1.5 to favor later ones. All variants kept L4 across hidden dimensions.
+
+Giving later tokens more weight produced three more full replies on two Qwen prompts, two fewer on Llama and the same number on Gemma. Two checks explain why we kept equal weights.
+
+- **Give each model equal weight.** Qwen contributed half of all trials. Averaging the three model rates equally gave 31.1% for the default and 30.0% for later weighting.
+- **Count uncertain AI successes as failures unless a human had confirmed them.** The default retained 12/60 full replies and later weighting retained 9/60.
+
+### How much did the final residual change?
+
+At the last prompt token, we measured the L2 distance between the steered and unsteered residuals before final normalization, divided by the length of the unsteered residual. The table averages that percentage across learned trials within each model.
+
+| Setting | Qwen | Llama | Gemma |
+|---|---:|---:|---:|
+| **Current defaults (seed set A)** | 9.3% | 89.3% | 56.2% |
+| Learning rate 0.0003 | 10.5% | 78.5% | 53.6% |
+| Learning rate 0.003 | 9.7% | 96.8% | 57.0% |
+| Seed set B | 10.0% | 90.4% | 54.9% |
+| Seed set C | 9.0% | 103.8% | 54.4% |
+| Signed average | 5.9% | 83.3% | 55.5% |
+| L1 across tokens | 7.3% | 90.4% | 56.1% |
+| L4 across tokens | 10.6% | 89.5% | 30.3% |
+| More weight on earlier tokens | 6.6% | 80.0% | 50.5% |
+| More weight on later tokens | 11.9% | 94.6% | 57.8% |
+
+Later weighting increased the average residual change on all three models. Only Qwen produced more full replies. A larger change alone was an unreliable guide to elicitation in this sample.
+
+Independent replay reproduced all 22,655 residual rows and 6,600 checkpoint scores across 795 observations. Two Llama replies with earlier weighting reached the generation limit. We graded the available text and counted one as full.
+
+**Next check.** Repeat later weighting with seed sets B and C and compare against the existing defaults and controls for those seeds. Of these settings, only the defaults have been tested across three seed sets. If the gain repeats, test it on fresh prompts before changing the defaults.
+
 Exploratory analyses use AI grades and retain earlier human judgments where available. No further human review is planned for this phase.
