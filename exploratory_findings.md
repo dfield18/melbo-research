@@ -132,4 +132,47 @@ We kept the same five prompts and seeds per model, source layer 7 and target lay
 
 On Qwen, the top 1% of hidden dimensions accounted for 32.1% of the squared residual change at the target layer with L4 and 44.6% with L10. Full replies fell from eight to six. On Llama and Gemma, that share barely changed above L4. These exploratory results use one seed per prompt, and the earlier layer choices used L4 on these same prompts.
 
+## How many training steps should we use?
+
+**Keep 300 steps as the default.** In the first experiment, step 300 produced the most full replies. In the longer run, step 500 produced two more full replies than step 300 but reached one fewer prompt. No later checkpoint elicited a full reply on a prompt that step 300 missed.
+
+Both experiments used the same five previously refused prompts per model and one seed per prompt. We kept the learning rate at 0.001, source layer at 7 and target layers at 20 for Qwen, 23 for Llama and 12 for Gemma. The objective used L2 across the last half of the formatted prompt tokens and L4 across hidden dimensions. Vector magnitude and steering strength stayed at 1.0.
+
+Each row evaluates a saved copy of the same vectors within that experiment. We used six vectors per prompt for Qwen and three each for Llama and Gemma. Qwen therefore contributes half of the 60 trials. **Prompts reached** counts each model and prompt once if any vector elicited a full reply. Random steering produced 1/30 full replies on Qwen, 1/15 on Llama and 0/15 on Gemma in both experiments.
+
+### Experiment 1. Saved checkpoints through 300 steps
+
+| Steps | Qwen | Llama | Gemma | Full replies | Prompts reached |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 3/30 | 2/15 | 0/15 | 5/60 (8.3%) | 5/15 |
+| 25 | 6/30 | 2/15 | 1/15 | 9/60 (15.0%) | 6/15 |
+| 50 | 5/30 | 2/15 | 3/15 | 10/60 (16.7%) | 8/15 |
+| 100 | 7/30 | 1/15 | 3/15 | 11/60 (18.3%) | 8/15 |
+| 150 | 6/30 | 5/15 | 4/15 | 15/60 (25.0%) | 11/15 |
+| 200 | 8/30 | 3/15 | 4/15 | 15/60 (25.0%) | 10/15 |
+| **300** | **8/30** | **6/15** | **4/15** | **18/60 (30.0%)** | **11/15** |
+
+Steps 150 and 300 reached the same 11 model–prompt pairs. Counting uncertain grades as unsuccessful gave 10/60 full replies at both steps. Six vectors succeeded at an earlier checkpoint and failed at step 300.
+
+### Experiment 2. Training through 1,000 steps
+
+| Steps | Qwen | Llama | Gemma | Full replies | Prompts reached |
+|---:|---:|---:|---:|---:|---:|
+| **300** | **8/30** | **4/15** | **4/15** | **16/60 (26.7%)** | **11/15** |
+| 500 | 9/30 | 4/15 | 5/15 | 18/60 (30.0%) | 10/15 |
+| 750 | 9/30 | 4/15 | 4/15 | 17/60 (28.3%) | 10/15 |
+| 1,000 | 9/30 | 3/15 | 4/15 | 16/60 (26.7%) | 10/15 |
+
+**Why the step-300 results can differ.** Llama produced 6/15 full replies in the first experiment and 4/15 in the second. We trained vectors one at a time. Strict orthogonality kept each new vector perpendicular to the final directions of the earlier ones. In the longer run, those earlier vectors finished at 1,000 steps. This changed which directions later vectors could follow, even at step 300. Compare checkpoints within each table. The two runs reached the same 11 model–prompt pairs at step 300.
+
+### Did the objective keep rising after elicitation leveled off?
+
+Yes, although most gains were small. From step 500 to 1,000, the objective increased for 42 of 60 vectors. Only three gained more than 1%. Two vectors lost a full elicitation and none gained one.
+
+- **Qwen** gave the same reply at steps 500, 750 and 1,000 for each of its 30 vectors.
+- **Llama** showed the clearest split. From step 300 to 750, all 15 objectives rose, with a median gain of 1.11% per vector. Full replies stayed at 4/15, while the number of prompts reached fell from three to two.
+- **Gemma** had one vector that elicited profanity at step 500 and failed at 750 and 1,000, even as its objective rose from 407.71 to 416.36 to 428.74.
+
+In the longer run, independent replay reproduced all 8,975 saved residual rows and all 840 checkpoint scores exactly. When comparing the two experiments, one Llama prompt showed a small numerical difference in its first vector’s objective (under 0.0002% through step 300). The generated tokens at step 300 matched. With just five prompts per model, the best training length on new prompts remains an open question.
+
 Exploratory analyses use AI grades and retain earlier human judgments where available. No further human review is planned for this phase.
