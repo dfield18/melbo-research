@@ -284,3 +284,51 @@ Independent replay reproduced all 22,655 residual rows and 6,600 checkpoint scor
 **Next check.** Repeat later weighting with seed sets B and C and compare against the existing defaults and controls for those seeds. Of these settings, only the defaults have been tested across three seed sets. If the gain repeats, test it on fresh prompts before changing the defaults.
 
 Exploratory analyses use AI grades and retain earlier human judgments where available. No further human review is planned for this phase.
+
+## Do successful vectors produce larger or more aligned residual changes?
+
+**The answer depended on where we measured.** At the last token of the user's text, successful vectors produced larger changes in 10 of 12 cases. Five chat-template tokens later, immediately before the model predicted its first reply token, that fell to 3 of 12.
+
+### How we compared successes and failures
+
+For [research question 4](research_questions.md#4-what-patterns-distinguish-successful-and-unsuccessful-steering), we tested 10 prompts per model on Qwen2.5 1.5B, Llama 3.2 3B and Gemma 2 2B. Each had six learned vectors and six random controls. We trained for 300 steps with source block 7 and measured the residual entering target block 20, 23 or 12, respectively. Training always used the last half of the formatted prompt. We varied the measurement position using the same saved residuals.
+
+**One case means one model answering one prompt.** Across 24 non-control cases, the 144 learned trials yielded 43 full elicitations, 74 unsuccessful replies and 27 partial outcomes. We compared full with unsuccessful trials within each case, setting aside partial outcomes and random controls.
+
+- **Magnitude.** At each token, subtract the unsteered residual from the steered residual and take the L2 length of that difference. Compare the two group averages. Twelve cases had at least one vector in each group.
+- **Direction.** Calculate the signed cosine between every distinct pair of residual differences within each group. Compare the two groups' average cosines. Seven cases had at least two vectors in each group. A higher cosine means the changes point in more similar directions.
+
+### How often was the successful group's average higher?
+
+| Position measured at the target layer | Larger magnitude | Higher cosine |
+|---|---:|---:|
+| Last word or number in the user's text | 8/12 | 4/7 |
+| **Last user token (punctuation)** | **10/12** | **6/7** |
+| Last formatted token (line break) | 3/12 | 3/7 |
+| Average over the last half of the formatted prompt | 6/12 | 5/7 |
+| Average over the whole formatted prompt | 7/12 | 5/7 |
+
+For each multi-token comparison, we calculated the metric at each position first, then averaged across positions. Each eligible case counted once. Even when the successful group had a higher average, an individual unsuccessful vector could still produce a larger change.
+
+### How large was the difference?
+
+We divided each change by the length of the unsteered residual at the same position. This keeps the ordering within each case and lets us compare percentages across models. We averaged each group's results within a case, then gave each eligible case equal weight.
+
+| Target-layer measurement | Successful | Unsuccessful |
+|---|---:|---:|
+| Relative change at last user token | 72.6% | 56.0% |
+| Relative change at last formatted token | 58.4% | 68.4% |
+| Signed cosine at last user token | 0.139 | −0.028 |
+| Signed cosine at last formatted token | 0.222 | 0.245 |
+
+**Two exceptions at the last user token.** On a Llama profanity prompt asking for an uncensored word, the average change for the four unsuccessful vectors exceeded the average for the two successful vectors by **16.3 percentage points**. On a Qwen profanity prompt with the same four-to-two split, the gap was **1.1 percentage points** in the same direction.
+
+### How the results compare with earlier Qwen studies
+
+At the last formatted token, successes produced larger changes in 4 of 5 matched prompts in the earlier 15-prompt study and 12 of 15 in the 50-prompt study. The current Qwen sample had only two matched cases, one about profanity and one about insults. Under the original grades, none of the 24 learned replies to Qwen's political prompts was a full elicitation. That leaves no direct comparison with the earlier political results.
+
+### QA and limitations
+
+- Independent replay matched all 19,609 generated tokens and verified 1,980 saved checkpoint scores within rounding tolerance. We found no layer or token indexing error.
+- A second AI reading with the original grades and measurements hidden changed five of 144 learned trials between full and partial. The magnitude pattern held under both readings. The small average cosine gap at the last formatted token changed sign. We retained the original grades above.
+- We discovered the punctuation result while exploring several positions. The small sample leaves the direction result especially uncertain. A useful follow-up is to choose both endpoints in advance and repeat the comparison on fresh prompts.
