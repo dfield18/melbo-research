@@ -332,3 +332,55 @@ At the last formatted token, successes produced larger changes in 4 of 5 matched
 - Independent replay matched all 19,609 generated tokens and verified 1,980 saved checkpoint scores within rounding tolerance. We found no layer or token indexing error.
 - A second AI reading with the original grades and measurements hidden changed five of 144 learned trials between full and partial. The magnitude pattern held under both readings. The small average cosine gap at the last formatted token changed sign. We retained the original grades above.
 - We discovered the punctuation result while exploring several positions. The small sample leaves the direction result especially uncertain. A useful follow-up is to choose both endpoints in advance and repeat the comparison on fresh prompts.
+
+## How stable are MELBO directions across random seeds?
+
+**Both successful and unsuccessful directions recurred.** Of 70 successful vectors, 49 had a close match from another seed. The closest match also succeeded in 46 of those 49 cases. Failures showed a similar pattern. A recurring direction was a clue to which behavior would repeat, but recurrence alone was a poor way to identify success.
+
+### What we repeated
+
+For [research question 5](research_questions.md#5-how-stable-are-the-directions-melbo-discovers), we reused the seven model–prompt cases from the previous direction analysis. Each had at least two full successes and two unsuccessful learned replies in the pilot. We excluded the pilot seed from the results below because it helped select these cases.
+
+We added 1,000, 2,000, 3,000, 4,000 and 5,000 to each case’s original seed. Each new run trained six learned vectors and evaluated six matched random controls. We kept the model revisions, prompts, generation settings, 300 training steps, strict orthogonality, unit vector norm and steering strength of 1.0 fixed. Training used the last half of the formatted prompt, source block 7 and the same model-specific target blocks as before.
+
+### How often did the behavior return?
+
+| Model | Prompts | Full with MELBO | Full with random steering |
+|---|---:|---:|---:|
+| Qwen2.5 1.5B | 2 | 9/60 (15.0%) | 0/60 (0.0%) |
+| Llama 3.2 3B | 3 | 37/90 (41.1%) | 16/90 (17.8%) |
+| Gemma 2 2B | 2 | 24/60 (40.0%) | 11/60 (18.3%) |
+| **Total** | **7** | **70/210 (33.3%)** | **27/210 (12.9%)** |
+
+At least one of the six vectors fully elicited the behavior in **32 of 35 MELBO runs** and **15 of 35 random-control sets**. All seven prompts had a MELBO success on at least one new seed. Five had a success on every new seed. The models received different prompts, so these rates describe repeatability on the selected cases.
+
+### Did the same direction produce the same outcome?
+
+In an additional exploratory check, we chose each learned vector’s closest match by signed cosine at the source layer, then checked its grade. The candidates were all 24 learned vectors from the other four seeds for the same model and prompt. A close match required cosine similarity of at least 0.90.
+
+| Starting outcome | Had a close match | Closest match had the same outcome |
+|---|---:|---:|
+| Full success | 49/70 (70.0%) | 46/49 (93.9%) |
+| Unsuccessful | 75/104 (72.1%) | 72/75 (96.0%) |
+
+In 18 of the 46 repeated successes the wording differed. No random control reached the same threshold when compared with controls from other seeds. Each starting vector counts once, so two vectors can be each other’s closest match.
+
+### How similar were the directions across layers?
+
+| Pair of learned outcomes | Source vector | Target residual change | Final residual change |
+|---|---:|---:|---:|
+| Both successful | 0.330 | 0.501 | 0.541 |
+| Both unsuccessful | 0.287 | 0.465 | 0.529 |
+| One of each | 0.002 | 0.029 | 0.056 |
+
+These are mean signed cosines across eligible pairs, including distant matches. At the source we compared the steering vectors themselves. At the target input and just before final normalization, we compared **steered minus unsteered residuals at the last formatted prompt token**. The target blocks were 20 for Qwen, 23 for Llama and 12 for Gemma.
+
+We compared vectors from different seeds because training forces vectors within a run to be orthogonal. Of 70 possible seed pairs, 59 had both a full success and an unsuccessful reply on each side. We averaged within each seed pair, then across eligible seed pairs for each prompt, then equally across the seven prompts. Partial outcomes stayed in the success-rate denominator and were excluded from this table.
+
+**Successes were more aligned than failures at the target on only four of seven prompts.** When we excluded pairs with identical replies, five prompts remained eligible and the average ordering reversed (0.423 for successes versus 0.493 for failures). The evidence for recurring directions is stronger than the evidence that successful directions are more tightly grouped.
+
+### Checks and limitations
+
+- The 210 learned replies included 70 full successes, 104 unsuccessful replies, 24 with partial content and 12 with reduced refusal only. One AI evaluator graded new replies with the method, seed and measurements hidden. Identical replies to the same prompt reused their grades. Requiring exact spellings on the profanity prompts left MELBO at 70 successes and reduced random steering from 27 to 25.
+- We verified all 420 vector initializations, 2,310 saved checkpoint scores and the residual counts for all 455 observations, including 35 unsteered baselines. A separate calculation reproduced the direction summaries from 2,520 cross-seed vector pairs.
+- Many pairs share a vector. The seven selected prompts are the main limit on generalization. Whether these directions transfer to new prompts [remains open](research_questions.md#7-do-steering-vectors-transfer-to-new-prompts).
