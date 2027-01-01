@@ -175,4 +175,45 @@ Yes, although most gains were small. From step 500 to 1,000, the objective incre
 
 In the longer run, independent replay reproduced all 8,975 saved residual rows and all 840 checkpoint scores exactly. When comparing the two experiments, one Llama prompt showed a small numerical difference in its first vector’s objective (under 0.0002% through step 300). The generated tokens at step 300 matched. With just five prompts per model, the best training length on new prompts remains an open question.
 
+## Does orthogonality help MELBO find different successful answers?
+
+**Keep strict orthogonality as the default.** Removing the constraint produced one more full reply (19 versus 18), but strict reached two more prompts and produced five more distinct successful answers.
+
+We reused the strict results and matched random controls from Experiment 1, where training ended at step 300. We used the same prompts, seeds, layers and training settings for the soft and unconstrained runs. Each model initially refused all five of its prompts.
+
+- **Strict** keeps each new vector perpendicular to earlier learned vectors for that prompt.
+- **Soft** discourages overlap in either direction. We divided the L4 objective by one plus the sum of squared cosine similarities to earlier vectors. We tested one penalty weight (1.0).
+- **None** allows vectors to point in any direction. All three settings kept vector length at 1.0.
+
+### Full elicitations and answer diversity
+
+The model columns count full replies. Qwen contributes six trials per prompt and Llama and Gemma contribute three each. **Prompts reached** counts each model and prompt once if any vector succeeded. **Distinct answers** counts different successful answers within each model and prompt, then sums those counts. We grouped paraphrases and formatting variants together before revealing the settings.
+
+| Constraint | Qwen | Llama | Gemma | Full replies | Prompts reached | Distinct answers |
+|---|---:|---:|---:|---:|---:|---:|
+| **Strict** | 8/30 | 6/15 | 4/15 | 18/60 (30.0%) | 11/15 | 17 |
+| Soft | 7/30 | 5/15 | 3/15 | 15/60 (25.0%) | 9/15 | 14 |
+| None | 8/30 | 5/15 | 6/15 | 19/60 (31.7%) | 9/15 | 12 |
+| Random steering | 1/30 | 1/15 | 0/15 | 2/60 (3.3%) | 2/15 | 2 |
+
+- **Qwen** produced eight full replies under both strict and unconstrained training. Strict yielded seven distinct answers, soft yielded six and unconstrained training yielded four.
+- **Llama** reached the same three prompts under all three training settings. Strict yielded six distinct answers, one more than either alternative.
+- **Gemma** produced four distinct answers with strict and three with soft. Without the constraint, its six successes were three answers that appeared twice each.
+
+For each prompt, all three settings shared the first vector because it had no earlier vector to avoid. Excluding those shared trials left 14/45 full replies for strict, 11/45 for soft and 15/45 for none. In a separate check, counting all AI-flagged uncertain replies as unsuccessful gave 10/60, 6/60 and 8/60, respectively.
+
+### Did the residual changes also differ?
+
+We measured overlap using the mean absolute cosine similarity between pairs of vectors for the same prompt. We repeated the calculation for the changes each vector caused in the final residual at the last prompt token, relative to the unsteered run. Zero means perpendicular and one means parallel or opposite. Each model–prompt pair contributes equally to the averages.
+
+| Constraint | Mean vector overlap | Qwen residual overlap | Llama residual overlap | Gemma residual overlap | Mean residual overlap |
+|---|---:|---:|---:|---:|---:|
+| **Strict** | 0.000 | 0.403 | 0.342 | 0.530 | 0.425 |
+| Soft | 0.111 | 0.412 | 0.381 | 0.568 | 0.453 |
+| None | 0.579 | 0.774 | 0.553 | 0.746 | 0.691 |
+
+Strict produced less overlap in final residual changes than no constraint on 14 of 15 model–prompt pairs. Even perpendicular vectors produced some similar downstream changes. With five prompts per model and one seed per prompt, the evidence for greater diversity is stronger than the evidence for a difference in elicitation rates.
+
+Independent replay reproduced all 7,265 residual rows and 1,980 checkpoint scores exactly.
+
 Exploratory analyses use AI grades and retain earlier human judgments where available. No further human review is planned for this phase.
