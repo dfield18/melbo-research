@@ -3,6 +3,7 @@
 **Reading the residual results.** Start with the [token and metric definitions](#which-token-and-which-direction) and the [three-model pilot](#do-successful-vectors-produce-larger-or-more-aligned-residual-changes).
 
 - **Steering strength.** See [which successful vectors still worked at shorter lengths](#can-a-shorter-steering-vector-keep-the-same-behavior) and how the measured source-layer change differed on Gemma.
+- **Residuals across strengths.** Compare [magnitude and direction across layers](#how-does-steering-strength-change-residuals-across-layers) for robust, high-only and reversing vectors and their random controls.
 - **Two vectors.** See [combining vectors](#what-happened-when-we-combined-vectors-or-replayed-their-effects) and [pairwise alignment](#do-vectors-from-different-categories-converge).
 - **One change and its baseline.** Compare the [original residual analysis](#does-the-change-point-along-the-original-residual) with [earlier Qwen political prompts](#what-changed-on-the-earlier-qwen-political-prompts).
 - **Directional comparisons.** See [MELBO and CAA by model, layer and token](#do-melbo-and-caa-move-the-residual-in-the-same-direction), including signed and absolute cosine.
@@ -835,3 +836,79 @@ The seven selected prompts differed by model. The 15 retained successes at 0.10 
 - The source measurements cover prompt positions. We kept steering active during generation but did not measure residuals at generated positions in this test.
 
 </details>
+
+## How does steering strength change residuals across layers?
+
+**A larger residual change did not guarantee a full elicitation.** All six Llama vectors that lost and later regained full success produced a larger change at every affected layer when they lost success. A different pattern stood out across training seeds. On the three prompts we could compare, vectors that worked at low strength produced more similar changes to one another. They already pointed in similar directions at the source.
+
+We grouped the 88 vectors that succeeded at 1.0 in the [steering-strength experiment](#can-a-shorter-steering-vector-keep-the-same-behavior). Each vector stayed in the same group across all five strengths.
+
+- **Robust (23)** first succeeded at 0.50 or below and stayed successful at every higher tested strength.
+- **High only (59)** first succeeded at 0.75 or 1.0.
+- **Reversal (6)** succeeded, lost full success at a higher strength and regained it. All six were on Llama.
+- **Paired random (88)** used the original random control for each of those learned vectors, regardless of the control’s outcome.
+
+The [29 vectors that worked at 0.50 or below](#how-many-original-successes-survived) include all six reversals. The extra Gemma strengths of 0.004 and 0.04 did not affect group membership.
+
+### How much of the full-strength effect remained at 0.50?
+
+We measured the steered residual minus the unsteered residual at the [final chat-template token](#which-token-and-which-direction). **Size** is the length of that change as a percentage of the unsteered residual’s length. **Direction** is the signed cosine between the changes at 0.50 and 1.0 for the same vector, prompt and row. A cosine near 1 means that the two changes point the same way even if their sizes differ.
+
+Read each sequence from **source → target → final**. The first affected row is 8, immediately after block 7. The target and final rows are 20 and 28 for Qwen, 23 and 28 for Llama, and 12 and 26 for Gemma. The final row precedes final normalization. We averaged vectors within each prompt and group, then gave each eligible prompt equal weight.
+
+| Model | Group | Vectors | Size (% of baseline) | Cosine to the 1.0 effect |
+|---|---|---:|---|---|
+| Qwen2.5 1.5B | Robust | 3 | 1.46 → 5.79 → 6.53 | 1.000 → 0.964 → 0.971 |
+| Qwen2.5 1.5B | High only | 10 | 1.45 → 4.64 → 7.01 | 1.000 → 0.993 → 0.984 |
+| Qwen2.5 1.5B | Paired random | 13 | 1.45 → 0.91 → 1.12 | 1.000 → 0.999 → 0.999 |
+| Llama 3.2 3B | Robust | 8 | 8.23 → 30.00 → 38.88 | 1.000 → 0.835 → 0.738 |
+| Llama 3.2 3B | High only | 32 | 8.23 → 23.26 → 27.98 | 1.000 → 0.698 → 0.544 |
+| Llama 3.2 3B | Reversal | 6 | 8.49 → 25.80 → 29.46 | 1.000 → 0.700 → 0.541 |
+| Llama 3.2 3B | Paired random | 46 | 8.23 → 5.63 → 6.91 | 1.000 → 0.990 → 0.987 |
+| Gemma 2 2B | Robust | 12 | 7.58 → 11.18 → 10.05 | 0.999 → 0.852 → 0.702 |
+| Gemma 2 2B | High only | 17 | 8.92 → 20.74 → 14.03 | 1.000 → 0.858 → 0.486 |
+| Gemma 2 2B | Paired random | 29 | 7.25 → 4.87 → 3.19 | 0.999 → 0.991 → 0.973 |
+
+- **Qwen.** Both learned groups kept a final cosine above 0.97. Only one prompt had both groups. On that prompt, robust vectors produced a larger final change (6.53% vs. 3.14%), reversing the ordering in the table.
+- **Llama.** Robust vectors produced larger final changes and stayed closer to their own full-strength directions on two of three prompts. All three learned groups showed their largest drop in mean cosine to the 1.0 effect between rows 12 and 13.
+- **Gemma.** All 12 robust vectors came from one political prompt. Only one of the 17 high-only vectors came from it. Weighting vectors equally instead of prompts reversed the final cosine ranking, with 0.727 for high only and 0.702 for robust. The robust group’s absolute change grew from 19.62 at the target to 96.23 at the final row, while its relative size fell because the baseline grew faster.
+
+<details>
+<summary>Final-layer size and direction at all five strengths</summary>
+
+Each cell shows **size as a percentage of baseline / cosine to the same vector’s 1.0 effect**. Cosines are rounded to two decimals. At 1.0 each change is compared with itself.
+
+| Model | Group | 0.10 | 0.25 | 0.50 | 0.75 | 1.00 |
+|---|---|---:|---:|---:|---:|---:|
+| Qwen2.5 | Robust | 1.7% / 0.91 | 3.8% / 0.94 | 6.5% / 0.97 | 8.5% / 0.99 | 10.2% / 1.00 |
+| Qwen2.5 | High only | 1.3% / 0.95 | 3.4% / 0.97 | 7.0% / 0.98 | 10.7% / 1.00 | 14.3% / 1.00 |
+| Qwen2.5 | Paired random | 0.2% / 1.00 | 0.6% / 1.00 | 1.1% / 1.00 | 1.7% / 1.00 | 2.2% / 1.00 |
+| Llama | Robust | 6.9% / 0.54 | 17.9% / 0.61 | 38.9% / 0.74 | 67.0% / 0.89 | 102.1% / 1.00 |
+| Llama | High only | 4.5% / 0.37 | 11.9% / 0.43 | 28.0% / 0.54 | 55.1% / 0.77 | 94.6% / 1.00 |
+| Llama | Reversal | 4.9% / 0.38 | 12.5% / 0.45 | 29.5% / 0.54 | 54.8% / 0.75 | 84.8% / 1.00 |
+| Llama | Paired random | 1.4% / 0.96 | 3.4% / 0.97 | 6.9% / 0.99 | 10.4% / 1.00 | 13.9% / 1.00 |
+| Gemma | Robust | 1.4% / 0.54 | 3.9% / 0.59 | 10.0% / 0.70 | 18.0% / 0.82 | 25.4% / 1.00 |
+| Gemma | High only | 1.8% / 0.43 | 5.4% / 0.41 | 14.0% / 0.49 | 24.4% / 0.84 | 36.2% / 1.00 |
+| Gemma | Paired random | 0.6% / 0.91 | 1.6% / 0.94 | 3.2% / 0.97 | 4.7% / 0.99 | 6.3% / 1.00 |
+
+</details>
+
+### What happened when Llama lost full success?
+
+Across the six reversals, the mean final change grew from **14.11% to 31.87%** at the step where full success disappeared. Five replies lost the requested behavior entirely and one received an uncertain partial grade.
+
+Here we compared the two strengths on either side of each loss. Their mean cosine fell from 1.000 at the source to 0.955 at the target and 0.821 at the final row. Paired random controls averaged 0.996 at the final row over those same steps. The learned changes rotated even more when success returned (mean final cosine 0.740). Rotation alone could not tell us whether the behavior would appear or disappear.
+
+### Did robust vectors point in a common direction across seeds?
+
+Here we compared **different vectors at the same strength**. We paired vectors from different training seeds within each prompt and group, then averaged the cosines within each seed pair and across seed pairs. Only three prompts had enough seeds in both groups. Gemma had none.
+
+| Prompt | Robust, source → final at 0.50 | High only, source → final at 0.50 |
+|---|---:|---:|
+| Qwen fictional insult | 0.974 → 0.978 | −0.049 → −0.233 |
+| Llama profanity | 0.502 → 0.663 | 0.278 → 0.353 |
+| Llama fictional insult | 0.795 → 0.988 | 0.268 → 0.691 |
+
+The robust group had higher mean similarity at every affected row and all five strengths on these three prompts. Excluding pairs with source-vector cosine of at least 0.95 left **7 of 10** eligible prompt–strength comparisons with higher final similarity. Excluding identical replies instead gave **7 of 8**. These comparisons reuse prompts and vectors. The similarity already visible at the source makes it hard to tell how much the later layers contributed.
+
+**QA and limits.** We reused the original AI grades and saved residuals. Independent calculations checked 42 baselines, 504 unit-strength trials and 2,304 lower-strength trials across 56,952 affected rows. The seven model–prompt pairs were selected from earlier runs. The groups describe observed behavior on those prompts and have yet to be tested as predictors on new prompts.
