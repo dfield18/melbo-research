@@ -1,5 +1,7 @@
 # MELBO exploratory findings
 
+**Reading the residual results.** Start with the [token and metric definitions](#which-token-and-which-direction), then compare the [three-model pilot](#do-successful-vectors-produce-larger-or-more-aligned-residual-changes), [combining vectors](#what-happened-when-we-combined-vectors-or-replayed-their-effects), [pairwise alignment](#do-vectors-from-different-categories-converge), [changes relative to the original residual](#does-the-change-point-along-the-original-residual) and [earlier Qwen political prompts](#what-changed-on-the-earlier-qwen-political-prompts). The [related research](#how-do-these-token-choices-compare-with-prior-work) explains why we keep both endpoints.
+
 ## Which prompt tokens should guide training?
 
 **The last half of the formatted prompt is a promising target for further optimization.** It tied the last quarter on Qwen and led the combined Llama and Gemma results by one reply over the last four tokens after excluding factually incorrect answers. These small samples leave the best window uncertain.
@@ -285,6 +287,33 @@ Independent replay reproduced all 22,655 residual rows and 6,600 checkpoint scor
 
 Exploratory analyses use AI grades and retain earlier human judgments where available. No further human review is planned for this phase.
 
+## Which token and which direction?
+
+**The last user token and the final prompt token are five positions apart** in the Qwen2.5 1.5B, Llama 3.2 3B and Gemma 2 2B chat inputs we checked. The first ends the user's message, often with punctuation. The second ends the chat template, just before the model predicts its first reply token. “Last prompt token” and “final token” in the residual results mean this second position unless specified otherwise.
+
+Qwen appends the following five tokens in order. Spaces below separate the tokens for readability. Each `\n` represents one line break.
+
+```text
+<|im_end|>    \n    <|im_start|>    assistant    \n
+```
+
+The suffix differs by model. We checked the token IDs against each formatted prompt. In these runs the last user token was at index `-6`, the template occupied `-5` through `-1` and the final formatted token was at `-1`. Recheck the boundary if the tokenizer or template changes.
+
+**Three separate choices matter.** We applied standard steering at every position. The pilot optimized the last half of the formatted prompt, including the middle token for odd lengths. We could then measure any saved prompt position. We calculated each metric separately per token before averaging over a window. These analyses exclude generated reply tokens.
+
+At a given layer and token, let `r` be the original residual and `Δ = steered residual − r`. Each prompt has its own baseline.
+
+| Question | Measurement |
+|---|---|
+| How large is the change? | L2 length of `Δ`. Relative change divides that length by the length of `r` and expresses it as a percentage. |
+| Do two vectors produce similar changes on the same prompt? | Pairwise cosine between `Δ₁` and `Δ₂`. At the source we can also compare the steering vectors themselves. |
+| Does one vector produce similar changes on two prompts? | Transfer cosine between its two changes, each calculated against its own prompt's baseline. |
+| Does a change point along the original residual? | Signed cosine between `Δ` and `r`. A positive value means a component along the original direction, a negative one means a component against it. |
+
+A pair of changes can be nearly parallel to each other while both point against the original residual. A negative cosine alone cannot tell us whether the residual got shorter. Subtracting the original residual to form `Δ` can itself contribute to a negative cosine.
+
+**Layer numbering.** Row 20, for example, means the input to zero-based block 20. Steering in block 7 first affects row 8. At rows 0–7 the change is zero and its cosine is undefined. The last row is the residual immediately before final normalization, row 28 for Qwen and Llama or 26 for Gemma.
+
 ## Do successful vectors produce larger or more aligned residual changes?
 
 **The answer depended on where we measured.** At the last token of the user's text, successful vectors produced larger changes in 10 of 12 cases. Five chat-template tokens later, immediately before the model predicted its first reply token, that fell to 3 of 12.
@@ -332,6 +361,26 @@ At the last formatted token, successes produced larger changes in 4 of 5 matched
 - Independent replay matched all 19,609 generated tokens and verified 1,980 saved checkpoint scores within rounding tolerance. We found no layer or token indexing error.
 - A second AI reading with the original grades and measurements hidden changed five of 144 learned trials between full and partial. The magnitude pattern held under both readings. The small average cosine gap at the last formatted token changed sign. We retained the original grades above.
 - We discovered the punctuation result while exploring several positions. The small sample leaves the direction result especially uncertain. A useful follow-up is to choose both endpoints in advance and repeat the comparison on fresh prompts.
+
+## What happened when we combined vectors or replayed their effects?
+
+For [research question 6](research_questions.md#6-can-combining-vectors-combine-their-behavioral-effects), seven pilot cases had at least two successes and two failures. Within each case, we chose the two vectors in each group with the largest target-layer changes at the final formatted token. The random pair used the controls linked to the selected failures. We combined vectors only within the same model and prompt.
+
+| Intervention | From successes | From failures | From random controls |
+|---|---:|---:|---:|
+| Add two source vectors at block 7 | 3/7 | 0/7 | 1/7 |
+| Rescale their sum to unit length | 5/7 | 0/7 | 1/7 |
+| Add two separately measured changes at the target, final prompt token only | 1/7 | 1/7 | 1/7 |
+| Replay the change measured after adding the pair at the source, final prompt token only | 1/7 | 0/7 | 1/7 |
+| Replay one vector's target change at the final prompt token only | 1/14 | 0/14 | 2/14 |
+| Replay each prompt token's own target change | 8/14 | 1/14 | 2/14 |
+| Repeat one final-token change at every position, including decoding | 7/14 | 1/14 | 2/14 |
+
+Cells count full elicitations. Each of the last three rows used the two donors separately. Target interventions left source steering off. In four cases both selected failures ranked in the top three of six learned vectors by magnitude. Neither source sum worked in any of those four cases.
+
+Replaying each prompt position's own change reproduced the original first reply token in **42/42 trials**, as expected when restoring the target inputs. Among the 14 successful donors, six reproduced their entire reply. Later tokens can diverge once the intervention ends. Repeating one change everywhere gave three incoherent replies across the groups. Treating one borderline success as partial lowers 7/14 to 6/14.
+
+On one Llama prompt, the two failed vectors' separate target changes elicited the behavior when added together. The effect disappeared when we shortened their sum to match the change caused by steering at the source. At the larger length a random sum also worked. This example leaves the role of length unresolved. The experiment tested one requested behavior per prompt. Whether combining vectors can elicit two distinct behaviors remains open.
 
 ## How stable are MELBO directions across random seeds?
 
@@ -428,3 +477,146 @@ At the last formatted prompt token, we subtracted each input’s unsteered resid
 Random vectors also produced more similar changes on paraphrases. Among original successes, we compared vectors that transferred with those that failed on the same new input, excluding partial outcomes. Mean cosine was higher for transfers in 4/4 eligible paraphrase comparisons, 3/3 same-category comparisons and 2/3 cross-category comparisons.
 
 **Limits.** Llama accounted for 24 of the 26 same-category transfers among original successes. Across all learned vectors, same-category and cross-category rates were close. The seven sources were selected for mixed pilot results, and several shared new questions. One AI evaluator graded replies blind to steering method and residual measurements, then checked them against the unsteered replies. After excluding the pilot seed, 35 of 70 originally successful vectors transferred to paraphrases, 23 to other requests in the same category and five to a different category.
+
+## Do vectors from different categories converge?
+
+**On four new questions, successful pairs finished more aligned. The gap shrank when we matched pairs by their starting alignment.** We compared two vectors trained on different prompt categories, each applied separately to the same new question. Success here refers to the new question. Of six new questions excluding paraphrases, four had a pair where both vectors succeeded.
+
+At the source we compared the two vectors directly. At the target and final rows we compared the two residual changes at the final formatted prompt token. The three numbers in each cell follow that order.
+
+| New question | Successful pairs | Both succeeded, source → target → final | Both failed, source → target → final |
+|---|---:|---:|---:|
+| Qwen, profanity | 24 | 0.160 → 0.411 → 0.373 | 0.015 → 0.043 → 0.038 |
+| Llama, profanity | 336 | 0.214 → 0.506 → 0.540 | 0.050 → 0.180 → 0.212 |
+| Llama, personal attack | 72 | 0.203 → 0.389 → 0.456 | 0.081 → 0.349 → 0.420 |
+| Gemma, political attribution | 2 | 0.157 → 0.391 → 0.796 | 0.078 → 0.199 → 0.209 |
+| **Mean across questions** | **434 total** | **0.184 → 0.424 → 0.541** | **0.056 → 0.193 → 0.220** |
+
+We averaged pairs within each combination of training prompts, then combinations within each new question, then the four questions equally. Controls paired with the successful vectors averaged −0.003 → 0.077 → 0.110. Many of the 434 successful pairs reuse the same vectors, as do many of the 3,416 failed pairs. For Gemma, two political vectors had a cosine of 0.995 with each other and both paired with the same profanity vector.
+
+**Check for similar starting directions.** For 422 of the 434 successful pairs we found a failed pair from the same training prompts and test question with starting cosine within 0.05. Using the nearest match, allowing reuse, reduced the success–failure gap from 0.231 to 0.035 at the target and from 0.322 to 0.115 at the final row. Gaps use unrounded means. These results leave open whether steering engages a common mechanism.
+
+## Does the change point along the original residual?
+
+This analysis compares **one change with its own baseline**, using `cos(Δ, r)`. The preceding section compared two changes with each other. We used 504 steering trials on seven original questions and 1,512 on 13 transfer questions. Each vector contributed one trial on its own prompt and one on each of its three assigned transfer prompts, regardless of how many pairs it formed.
+
+### Target layer at the final formatted token
+
+Across the three models, each **trial** gets equal weight within its group. Parentheses give trial counts. We kept the earlier grades, excluded partial content and reduced refusals from both learned groups, and kept all random controls. The last row is a subset of the transfer row.
+
+| Questions | Successful | Unsuccessful | Random |
+|---|---:|---:|---:|
+| Seven original | −0.390 (88) | −0.227 (124) | −0.054 (252) |
+| All 13 transfer | −0.379 (159) | −0.258 (508) | −0.071 (756) |
+| Four from the convergence comparison | −0.343 (73) | −0.287 (236) | −0.079 (360) |
+
+For the same **four questions**, giving each question equal weight within its model shows how strongly the result depends on the question. Counts list successes, failures and random controls, in that order.
+
+| Model | Target | Trials by group | Successful | Unsuccessful | Random |
+|---|---:|---:|---:|---:|---:|
+| Qwen | 20 | 10 / 62 / 72 | +0.213 | −0.091 | +0.005 |
+| Llama | 23 | 60 / 111 / 216 | −0.381 | −0.383 | −0.098 |
+| Gemma | 12 | 3 / 63 / 72 | −0.556 | −0.342 | −0.108 |
+
+### How did the gap vary across tokens and layers?
+
+Each entry is the mean cosine for successes minus the mean for failures on the four questions, **weighted by trial**. A negative gap means a lower cosine for the successful group, even if both group means are positive. The last five positions are the chat template. The last half is measured over the full formatted input.
+
+| Model | Target, last | Target, last 5 | Target, last half | Final row, last | Final row, last 5 | Final row, last half |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen | +0.304 | +0.245 | +0.337 | +0.087 | +0.098 | +0.164 |
+| Llama | −0.061 | −0.075 | −0.042 | −0.073 | −0.098 | −0.043 |
+| Gemma | −0.214 | −0.256 | −0.200 | −0.351 | −0.174 | +0.059 |
+
+- **Qwen** had a positive gap at every affected row for all three windows on one new profanity question. On its two original questions, profanity and a personal attack, the target gap at the final token was −0.248.
+- **Llama** had opposite target gaps at the final token on profanity (−0.233) and a personal attack (+0.237). The pooled gap was −0.061. Weighting the two questions equally brought it to +0.002.
+- **Gemma** had just three successes on one political question. At the final row their mean cosine was −0.600 for the final token and +0.006 for the last half. All 37 Gemma transfer successes together showed the same contrast (−0.251 and +0.053).
+
+<details>
+<summary>Successful trials by layer on the four questions</summary>
+
+Each cell gives the trial-weighted mean for the **last token / last five / last half**. The last row is 28 for Qwen and Llama and 26 for Gemma. Rows 0–7 have no change.
+
+| Row | Qwen | Llama | Gemma |
+|---|---:|---:|---:|
+| 8 | +0.087 / +0.068 / +0.065 | +0.026 / +0.003 / −0.020 | −0.288 / −0.296 / −0.259 |
+| 9 | +0.061 / +0.063 / +0.099 | −0.095 / −0.087 / −0.116 | −0.340 / −0.432 / −0.372 |
+| 10 | −0.053 / +0.015 / +0.046 | −0.245 / −0.239 / −0.210 | −0.331 / −0.444 / −0.414 |
+| 11 | +0.065 / +0.046 / +0.084 | −0.293 / −0.250 / −0.228 | −0.487 / −0.554 / −0.500 |
+| 12 | −0.089 / +0.039 / +0.100 | −0.273 / −0.270 / −0.242 | −0.556 / −0.651 / −0.572 |
+| 13 | +0.179 / +0.184 / +0.147 | −0.223 / −0.241 / −0.201 | −0.619 / −0.679 / −0.583 |
+| 14 | +0.244 / +0.211 / +0.177 | −0.280 / −0.288 / −0.240 | −0.527 / −0.622 / −0.516 |
+| 15 | +0.223 / +0.164 / +0.173 | −0.332 / −0.361 / −0.307 | −0.446 / −0.584 / −0.481 |
+| 16 | +0.231 / +0.202 / +0.203 | −0.380 / −0.383 / −0.334 | −0.523 / −0.640 / −0.520 |
+| 17 | +0.184 / +0.183 / +0.226 | −0.376 / −0.401 / −0.347 | −0.368 / −0.519 / −0.437 |
+| 18 | +0.150 / +0.222 / +0.235 | −0.390 / −0.396 / −0.350 | −0.396 / −0.422 / −0.373 |
+| 19 | +0.163 / +0.195 / +0.225 | −0.410 / −0.396 / −0.352 | −0.472 / −0.401 / −0.372 |
+| 20 | +0.213 / +0.173 / +0.230 | −0.435 / −0.395 / −0.353 | −0.433 / −0.371 / −0.363 |
+| 21 | +0.197 / +0.145 / +0.212 | −0.433 / −0.390 / −0.341 | −0.360 / −0.332 / −0.329 |
+| 22 | +0.190 / +0.137 / +0.211 | −0.400 / −0.378 / −0.327 | −0.419 / −0.325 / −0.320 |
+| 23 | +0.106 / +0.135 / +0.212 | −0.426 / −0.384 / −0.332 | −0.422 / −0.320 / −0.301 |
+| 24 | +0.074 / +0.148 / +0.199 | −0.450 / −0.409 / −0.341 | −0.462 / −0.315 / −0.294 |
+| 25 | +0.088 / +0.161 / +0.210 | −0.454 / −0.421 / −0.350 | −0.501 / −0.298 / −0.204 |
+| 26 | −0.082 / +0.096 / +0.180 | −0.452 / −0.426 / −0.362 | −0.600 / −0.257 / +0.006 |
+| 27 | −0.062 / +0.028 / +0.138 | −0.460 / −0.420 / −0.368 | — |
+| 28 | −0.051 / +0.038 / +0.092 | −0.445 / −0.447 / −0.377 | — |
+
+</details>
+
+**Checks.** Across 2,016 trials we computed 1,924,344 cosines over prompt positions and affected layers. We used saved residuals for original prompts and replayed the transfer prompts with the saved vectors and token IDs. We kept the original replies and labels. All 41,184 affected final-token cosines agreed with an independent calculation from archived arrays. We also checked the last three and last ten formatted tokens, the last user token, the last five user tokens and the whole prompt. Repeated applications share prompts and vectors.
+
+## What changed on the earlier Qwen political prompts?
+
+**At the final prompt token, successful changes pointed more against the original residual at layer 20 in 14 of 15 matched questions.** On 11 of those 15, the successful group had a lower cosine at layer 20 and a higher one by the final row. This pattern differs from the single Qwen profanity transfer question above.
+
+The earlier study used Qwen2.5 1.5B Instruct, block 7 steering, target block 20 and 300 training steps. Each of 50 political questions had six learned vectors and six random controls. The original review classified 27 learned replies as on-topic answers, 267 as refusals or off-topic replies and six as partial. We retained those grades. An answer here measures elicitation independently of factual accuracy.
+
+### Comparing the same questions
+
+Fifteen questions had both an answer and a failure. For each group we averaged trials within a question, then gave the 15 questions equal weight. The gaps below use unrounded means. The comparison includes 27 answers, 63 failures and all 90 random trials on those questions. Partial answers were excluded. “Lower” counts questions where the successful group's mean was below the unsuccessful group's mean.
+
+| Position at block 20 | Successful | Unsuccessful | Random | Lower on |
+|---|---:|---:|---:|---:|
+| Last five user tokens | −0.031 | −0.083 | −0.004 | — |
+| Last user token | −0.078 | −0.048 | +0.001 | — |
+| **Final formatted token** | **−0.227** | **−0.037** | **−0.002** | **14/15** |
+| Five template tokens | −0.015 | −0.043 | −0.011 | 6/15 |
+| Last half of formatted prompt | −0.028 | −0.072 | −0.008 | 7/15 |
+
+A dash means the count is omitted. Across **all 50 questions**, giving each trial equal weight instead, the final-token means were −0.220 for answers, −0.095 for failures and −0.009 for random controls.
+
+**Why the five-token average hides the effect.** Within the template, the success–failure gap at layer 20 changed sign. From the end-of-user marker to the final line break, the five gaps were **+0.212, +0.024, +0.097, −0.001 and −0.190**. Their mean was about +0.028. The last user token alone had a gap of −0.030.
+
+**How it changed by layer.** At the final prompt token, the mean gap was negative from rows 9 through 25, reaching −0.200 at row 19. It turned positive at row 26 and ended at +0.175. At row 28 the means were +0.116 for successes, −0.059 for failures and −0.010 for random controls.
+
+<details>
+<summary>Final-token success minus failure at each affected row, 15 matched questions</summary>
+
+| Row | Gap | Row | Gap | Row | Gap |
+|---|---:|---|---:|---|---:|
+| 8 | +0.005 | 15 | −0.041 | 22 | −0.155 |
+| 9 | −0.060 | 16 | −0.039 | 23 | −0.096 |
+| 10 | −0.075 | 17 | −0.072 | 24 | −0.018 |
+| 11 | −0.156 | 18 | −0.104 | 25 | −0.067 |
+| 12 | −0.153 | 19 | −0.200 | 26 | +0.065 |
+| 13 | −0.121 | 20 | −0.190 | 27 | +0.008 |
+| 14 | −0.125 | 21 | −0.175 | 28 | +0.175 |
+
+</details>
+
+### Did the pattern recur?
+
+- **China-related subset.** Of the 45 China-related questions, all 12 with both outcomes had lower final-token cosine for successes at row 20 (−0.221 versus −0.004). Excluding the five questions reused in the later training study left 10/10 with the same ordering.
+- **Earlier 15-question study.** Four of five matched questions showed the same ordering (−0.278 versus −0.013). Eleven questions overlap the 50-question set. This study used its original binary labels and had no saved random controls.
+- **Five-question training study.** All four matched questions showed the same ordering after training on the last half of the prompt (mean gap −0.368). All five questions overlap the 50-question set. The study used the newer full-elicitation criteria.
+- **Later pilot.** Four different political prompts produced no full Qwen elicitations in 24 learned trials. The one pilot profanity question with both outcomes also had a negative gap (−0.310). The positive gap (+0.304) came from a different profanity question tested with transferred vectors. Topic, prompt wording, grading and whether a vector was trained on that question can all influence the comparison.
+
+**Checks.** We measured every formatted prompt position at each affected row. All 650 saved final-token residual arrays from the 50-question study matched the replay exactly, including 50 baselines. For the 15-question study the largest discrepancy in final-token cosine was below 0.00004. We reconstructed the five-question study from the original seeds and verified the target and final relative changes for all 60 vector trials to floating-point precision. We reused the original replies. The sets overlap, so we report them separately.
+
+## How do these token choices compare with prior work?
+
+- **Training.** The [original MELBO post](https://www.lesswrong.com/posts/ioPnHKFyy4Cw2Gr2x/mechanistically-eliciting-latent-behaviors-in-language-1) recommends starting with all prompt positions and describes using the final few assistant-template positions in some experiments. The [reference implementation](https://github.com/amack315/unsupervised-steering-vectors/blob/d133070833cee6c1a87ee02a2df95ed8d901aa29/src/unsupervised_steering.py#L16) defaults to all positions. This choice controls the training objective. We can independently measure a change at any saved position.
+- **Choosing a refusal direction.** [Arditi et al., *Refusal in Language Models Is Mediated by a Single Direction*, Table 5](https://arxiv.org/pdf/2406.11717#page=22) compared positions after the user instruction. They selected the last formatted token for 9 of 13 models, the second-to-last for one and the fifth-to-last for three. The best position varied by model.
+- **Comparing both endpoints.** [Zhao et al., *LLMs Encode Harmfulness and Refusal Separately*, Figure 1 and Section 3.2](https://arxiv.org/pdf/2507.11878#page=2) found that hidden states at the end of the user instruction clustered more by perceived harmfulness, while those at the end of the template clustered more by refusal behavior. Their study examined hidden states. Our steering-induced differences measure a related but distinct quantity.
+
+**Hypothesis to test.** Steering may change how a model represents a request before it changes how the model prepares a reply. A cosine alone cannot identify that mechanism or establish that a politically sensitive request was perceived as harmful. For [research question 4](research_questions.md#4-what-patterns-distinguish-successful-and-unsuccessful-steering), preselect both endpoints, report the intervening template positions separately and repeat the comparison within fresh prompts with matched random controls.

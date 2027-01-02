@@ -42,6 +42,17 @@ A **steering vector** is the intervention we apply. A **residual difference** is
 
 When training enforces orthogonality, perpendicular directions within that training run are expected by construction. Comparing independent runs can reveal similarities that the constraint would otherwise hide.
 
+#### For later study · What changes between the user's last token and the first reply?
+
+In the [exploratory pilot](exploratory_findings.md#do-successful-vectors-produce-larger-or-more-aligned-residual-changes), successful vectors produced larger average residual changes in 10 of 12 matched cases at the user's final punctuation. Five chat-template tokens later, that fell to 3 of 12. The successful group had higher mean pairwise cosine similarity in 6 of 7 cases at the punctuation and 3 of 7 at the final template token. We found this pattern while exploring several positions, so it needs independent confirmation.
+
+- **Token position and layer.** Where does the pattern emerge or reverse? Map absolute and relative magnitude and pairwise cosine across all layers, the last 10 user tokens and the five template tokens.
+- **Individual vectors.** For the same steering vector, how much does the residual difference grow, shrink or rotate between adjacent tokens?
+- **Final template token.** Does the shift recur across models and prompt categories? Do random controls show a similar shift? Can punctuation or formatting explain it?
+- **Replication.** Choose the token positions, metrics and grading rules in advance. Repeat on fresh prompts, comparing successes and failures within the same model and prompt.
+
+[The follow-up results](exploratory_findings.md#what-changed-on-the-earlier-qwen-political-prompts) compare each residual change with the original residual. Keep this separate from the pairwise comparison above. On new prompts, measure both at the last user token, each intervening template position and the final formatted token. The [related studies](exploratory_findings.md#how-do-these-token-choices-compare-with-prior-work) motivate testing whether the representation of the request and the decision to refuse change at different positions.
+
 ### 5. How stable are the directions MELBO discovers?
 
 - Do different random initializations recover similar directions for the same prompt?
