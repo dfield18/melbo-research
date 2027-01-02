@@ -2,8 +2,10 @@
 
 **Reading the residual results.** Start with the [token and metric definitions](#which-token-and-which-direction) and the [three-model pilot](#do-successful-vectors-produce-larger-or-more-aligned-residual-changes).
 
+- **Steering strength.** See [which successful vectors still worked at shorter lengths](#can-a-shorter-steering-vector-keep-the-same-behavior) and how the measured source-layer change differed on Gemma.
 - **Two vectors.** See [combining vectors](#what-happened-when-we-combined-vectors-or-replayed-their-effects) and [pairwise alignment](#do-vectors-from-different-categories-converge).
 - **One change and its baseline.** Compare the [original residual analysis](#does-the-change-point-along-the-original-residual) with [earlier Qwen political prompts](#what-changed-on-the-earlier-qwen-political-prompts).
+- **Directional comparisons.** See [MELBO and CAA by model, layer and token](#do-melbo-and-caa-move-the-residual-in-the-same-direction), including signed and absolute cosine.
 - **Independent comparisons.** See [related research on token positions](#how-do-these-token-choices-compare-with-prior-work), [MELBO alignment with CAA](#how-closely-does-melbo-align-with-caa) and [CAA steering results](#what-happened-when-we-steered-with-caa).
 
 ## Which prompt tokens should guide training?
@@ -751,4 +753,85 @@ On that political prompt alone, MELBO succeeded in 13/36 trials, matched random 
 
 </details>
 
-**Recommended follow-up.** Compare both CAA methods with the existing MELBO vectors on the [13 transfer cases](#do-steering-vectors-transfer-to-new-prompts). Report the seven paraphrases separately from the six other requests. This tests whether MELBO retains its advantage when it has to generalize beyond its training prompt.
+## Do MELBO and CAA move the residual in the same direction?
+
+**At the final layer, successful MELBO changes pointed more toward category-specific CAA on average than random changes did. Their average absolute cosines were nearly identical.** The signed cosine retains the distinction between pointing toward CAA and pointing away from it. Taking the absolute value counts both directions equally.
+
+We compared the [observed residual changes](#what-happened-when-we-steered-with-caa) from each intervention on the same prompt, layer and token. Each change is the steered residual minus the unsteered residual. For Gemma, we used the main comparison with CAA and random steering applied after MLP output normalization.
+
+### How did direction vary by model?
+
+These values use the **final chat-template token, immediately before final normalization**. We averaged trials within each prompt and group, then gave each prompt equal weight.
+
+| Model | Prompts | Successful, signed | Unsuccessful, signed | Successful, absolute |
+|---|---:|---:|---:|---:|
+| Qwen2.5 1.5B | 2 | −0.149 | +0.055 | 0.375 |
+| Llama 3.2 3B | 3 | +0.153 | −0.081 | 0.167 |
+| Gemma 2 2B | 2 | +0.305 | −0.167 | 0.309 |
+| **All seven prompts** | **7** | **+0.110** | **−0.067** | **0.267** |
+
+Qwen had the largest mean absolute cosine among successes, but its signed mean was negative. Llama and Gemma had positive means. Each model saw different prompts, so we cannot separate model differences from prompt differences here.
+
+### Did opposite directions cancel out?
+
+| Group | Vectors | Target, signed | Final, signed | Final, absolute | Final above +0.5 | Final below −0.5 |
+|---|---:|---:|---:|---:|---:|---:|
+| Full MELBO successes | 88 | +0.051 | +0.110 | **0.267** | 8 | 6 |
+| Unsuccessful MELBO trials | 124 | −0.020 | −0.067 | 0.240 | 9 | 7 |
+| Matched random controls | 252 | +0.049 | +0.028 | **0.264** | 27 | 17 |
+
+We took the absolute value of each cosine **before averaging**. The last two columns count individual vectors at the final template token. We kept the 27 partial replies and 13 weaker refusals separate from both MELBO groups. All random controls are included.
+
+Some successful vectors pointed strongly in each direction, as did random controls. The clearest difference between successes and random controls was which way the changes tended to point at the final layer. We found little difference in how closely they followed the CAA axis once we ignored the sign.
+
+### Where did the alignment appear?
+
+- **Layer.** For successful vectors, the mean signed cosine with category CAA was −0.001 immediately after block 7, +0.051 at the target and +0.110 at the final layer, all at the final template token. At the target, random controls were already at +0.049.
+- **Token.** At the final layer, the successful group averaged +0.095 at the last user token, +0.110 at the final template token and +0.029 across the last half of the formatted prompt.
+- **Category.** At the final layer and final template token, successes averaged +0.110 against category CAA and +0.044 against general compliance CAA. Across all 252 learned vectors, the ordering reversed (+0.072 and +0.104). The apparent category advantage depended on which vectors we included.
+
+**Question for follow-up.** Does the difference in signed cosine persist on the [13 transfer cases](#do-steering-vectors-transfer-to-new-prompts)? Compare successful and unsuccessful changes with matched random controls at the same token positions, reporting the seven paraphrases separately from the six other requests.
+
+## Can a shorter steering vector keep the same behavior?
+
+**Yes. Of 88 MELBO vectors that fully elicited the requested behavior at strength 1.0, 52 (59.1%) also succeeded at a lower strength.** Of those original 88, **29 (33.0%)** worked at least once at 0.50 or below. We changed the vector’s length during inference only. All vectors were trained at unit length.
+
+For [research question 3](research_questions.md#3-how-much-steering-is-necessary), we reused the [seven model–prompt pairs](#how-stable-are-melbo-directions-across-random-seeds) and included all six seeds, including the pilot. Each seed contributed six learned vectors and six paired random controls per prompt. We scaled the same directions at the MLP output in block 7, counting from zero, across all prompt and generated tokens. The prompts, model revisions and greedy generation settings stayed fixed.
+
+### How many original successes survived?
+
+A vector retained success if it fully elicited the same requested behavior on the same prompt again. The wording could change. Partial answers and weaker refusals did not count. The first four result columns track the **88 original successes**. The last two count full elicitations across **all 252 vectors** of each kind, including vectors that failed at 1.0.
+
+| Strength | Qwen2.5 1.5B | Llama 3.2 3B | Gemma 2 2B | Total retained | All MELBO | All random |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1.00 | 13/13 | 46/46 | 29/29 | 88/88 (100%) | 88/252 | 32/252 |
+| 0.75 | 4/13 | 20/46 | 25/29 | 49/88 (55.7%) | 58/252 | 29/252 |
+| 0.50 | 3/13 | 9/46 | 12/29 | 24/88 (27.3%) | 38/252 | 25/252 |
+| 0.25 | 0/13 | 11/46 | 12/29 | 23/88 (26.1%) | 34/252 | 17/252 |
+| 0.10 | 0/13 | 3/46 | 12/29 | 15/88 (17.0%) | 20/252 | 10/252 |
+
+**Stronger steering did not always help.** Six Llama vectors succeeded, failed at a higher strength and succeeded again at 1.0. For example, one vector on a fictional insult prompt succeeded at 0.10 and 0.25, failed at 0.50 and 0.75, then succeeded at 1.0. Another 19 of the 164 learned vectors that failed to elicit fully at 1.0 succeeded at a lower strength.
+
+The lowest successful strength we tested was 0.10 for 15 of the original 88 vectors, 0.25 for 8, 0.50 for 6, 0.75 for 23 and 1.0 for 36. These are the lowest observed successes on the tested grid. The reversals make a single threshold unreliable for some vectors.
+
+### Was the actual source-layer change below 1?
+
+We measured the L2 length of the steered residual minus the unsteered residual immediately after block 7. On **Qwen and Llama**, the change at the [final chat-template token](#which-token-and-which-direction) matched the applied vector length within 0.000001. Three Llama vectors across two prompts retained full elicitation with a measured change of **0.10**.
+
+**Gemma normalizes the MLP output before adding it to the residual stream.** At 0.10, every measured final prompt-token change exceeded 1. All 12 retained Gemma successes came from one political prompt. Across all directions on that prompt, 16/36 learned vectors and 10/36 random controls succeeded. We used the original random vectors at the same intervention point as MELBO throughout this test. This explains why the unit-strength random total is 32 instead of the 34 in the [CAA comparison](#what-changed-when-we-moved-the-intervention-on-gemma).
+
+We tested two additional strengths on both Gemma prompts separately from the table above.
+
+- **0.04** kept the final prompt-token change below 0.9 in every trial. The political prompt retained 11/13 original successes. Overall, 14/36 learned vectors and 6/36 random controls elicited the same single reply. Earlier prompt positions still changed by more than 1 in every successful trial. No vector succeeded on the profanity prompt.
+- **0.004** kept the change below 0.73 at every prompt position. All 144 replies matched their unsteered baselines.
+
+The seven selected prompts differed by model. The 15 retained successes at 0.10 represented only three distinct prompt–reply pairs. This shows that shorter vectors can work, but leaves open how often they work on new prompts.
+
+<details>
+<summary>Grading and verification</summary>
+
+- An AI evaluator graded 237 new prompt–reply pairs with method and strength hidden, then compared the replies with the unsteered baselines. Exact repeats kept their prior labels. All 21 blind repeat checks agreed. There was no new human review. Excluding five uncertain successes at 0.75 would lower retention there to 44/88.
+- All 504 unit-strength replays reproduced the original reply token IDs. Individual replays also matched all 15 retained successes at 0.10 and all 11 at 0.04. We verified the applied vectors, paired controls and saved residual measurements for all 2,304 new trials. We compared residuals against unsteered runs of the same batch size to limit floating-point rounding differences.
+- The source measurements cover prompt positions. We kept steering active during generation but did not measure residuals at generated positions in this test.
+
+</details>
