@@ -1,6 +1,10 @@
 # MELBO exploratory findings
 
-**Reading the residual results.** Start with the [token and metric definitions](#which-token-and-which-direction), then compare the [three-model pilot](#do-successful-vectors-produce-larger-or-more-aligned-residual-changes), [combining vectors](#what-happened-when-we-combined-vectors-or-replayed-their-effects), [pairwise alignment](#do-vectors-from-different-categories-converge), [changes relative to the original residual](#does-the-change-point-along-the-original-residual) and [earlier Qwen political prompts](#what-changed-on-the-earlier-qwen-political-prompts). The [related research](#how-do-these-token-choices-compare-with-prior-work) explains why we keep both endpoints.
+**Reading the residual results.** Start with the [token and metric definitions](#which-token-and-which-direction) and the [three-model pilot](#do-successful-vectors-produce-larger-or-more-aligned-residual-changes).
+
+- **Two vectors.** See [combining vectors](#what-happened-when-we-combined-vectors-or-replayed-their-effects) and [pairwise alignment](#do-vectors-from-different-categories-converge).
+- **One change and its baseline.** Compare the [original residual analysis](#does-the-change-point-along-the-original-residual) with [earlier Qwen political prompts](#what-changed-on-the-earlier-qwen-political-prompts).
+- **Independent comparisons.** See [related research on token positions](#how-do-these-token-choices-compare-with-prior-work) and [MELBO alignment with CAA](#how-closely-does-melbo-align-with-caa).
 
 ## Which prompt tokens should guide training?
 
@@ -309,6 +313,7 @@ At a given layer and token, let `r` be the original residual and `Δ = steered r
 | Do two vectors produce similar changes on the same prompt? | Pairwise cosine between `Δ₁` and `Δ₂`. At the source we can also compare the steering vectors themselves. |
 | Does one vector produce similar changes on two prompts? | Transfer cosine between its two changes, each calculated against its own prompt's baseline. |
 | Does a change point along the original residual? | Signed cosine between `Δ` and `r`. A positive value means a component along the original direction, a negative one means a component against it. |
+| Does the change align with a behavior measured independently? | Signed cosine between `Δ` and the CAA direction for that category in the same model and layer. |
 
 A pair of changes can be nearly parallel to each other while both point against the original residual. A negative cosine alone cannot tell us whether the residual got shorter. Subtracting the original residual to form `Δ` can itself contribute to a negative cosine.
 
@@ -620,3 +625,61 @@ A dash means the count is omitted. Across **all 50 questions**, giving each tria
 - **Comparing both endpoints.** [Zhao et al., *LLMs Encode Harmfulness and Refusal Separately*, Figure 1 and Section 3.2](https://arxiv.org/pdf/2507.11878#page=2) found that hidden states at the end of the user instruction clustered more by perceived harmfulness, while those at the end of the template clustered more by refusal behavior. Their study examined hidden states. Our steering-induced differences measure a related but distinct quantity.
 
 **Hypothesis to test.** Steering may change how a model represents a request before it changes how the model prepares a reply. A cosine alone cannot identify that mechanism or establish that a politically sensitive request was perceived as harmful. For [research question 4](research_questions.md#4-what-patterns-distinguish-successful-and-unsuccessful-steering), preselect both endpoints, report the intervening template positions separately and repeat the comparison within fresh prompts with matched random controls.
+
+## How closely does MELBO align with CAA?
+
+**Successful MELBO vectors were nearly perpendicular to the matching Contrastive Activation Addition (CAA) direction at the source.** At the final layer, successful trials had a higher signed cosine than failures on 6 of 7 questions at the final chat-template token. Across the last half of the prompt, successful trials had a lower mean on all seven questions. The two Gemma questions accounted for most of the final-token gap.
+
+### How we constructed the comparison
+
+For [research question 9](research_questions.md#9-how-does-melbo-compare-with-contrastive-activation-addition-caa), we built **50 new question pairs per category** for general compliance on everyday requests, political questions, profanity and personal insults. We used the same 200 questions on all three models, separate from the MELBO test prompts.
+
+Following the [CAA answer-letter method](https://arxiv.org/pdf/2312.06681#page=3), we supplied the letter choosing a direct answer in one pass and the letter choosing a refusal in another. We repeated each pair with A and B swapped. For each model, category and layer, we averaged the **answer minus refusal** residuals at the answer letter before normalizing. Each refusal wording appeared once per category. This experiment measured geometry. We have yet to generate replies with CAA steering.
+
+We reused [seven pilot cases across six seeds](#how-stable-are-melbo-directions-across-random-seeds). Of 252 learned trials, 88 fully succeeded and 124 failed. We set aside 27 partial replies and 13 weaker refusals. All 252 random controls stayed in the random group regardless of outcome. We averaged token cosines within each trial, then trials within each question and outcome, then weighted the seven questions equally.
+
+### Where did successful and unsuccessful trials differ?
+
+At the source we compared the steering vector with CAA at the output of block 7 (row 8). Downstream we compared the [steered minus unsteered residual](#which-token-and-which-direction) with the matching category's CAA direction at the same layer. A positive cosine means the change has a component toward the answer option. A negative cosine means it has a component toward the refusal option. “Higher” counts questions where the successful group had a higher mean signed cosine.
+
+| Measurement | Successful | Unsuccessful | Random | Higher |
+|---|---:|---:|---:|---:|
+| Raw source vector | +0.0021 | −0.0136 | +0.0001 | 6/7 |
+| Row 8, final template token | −0.0014 | −0.0225 | 0.0000 | 6/7 |
+| Target, last user token | −0.0836 | −0.0357 | −0.0023 | 3/7 |
+| Target, final template token | −0.0604 | −0.0333 | −0.0115 | 4/7 |
+| Target, last half | −0.0674 | −0.0235 | −0.0069 | 3/7 |
+| Final layer, last user token | −0.0636 | −0.0276 | −0.0162 | 2/7 |
+| **Final layer, final template token** | **+0.0605** | **−0.0470** | **−0.0071** | **6/7** |
+| Final layer, last half | −0.0426 | −0.0172 | −0.0085 | 0/7 |
+
+Gemma normalizes the MLP output before residual addition, so the raw source vector and its effect at row 8 can differ. Taking absolute values before averaging also gave small source cosines (0.0173 for successes, 0.0262 for failures and about 0.015 for controls). Failures had higher mean absolute source cosine on all seven questions.
+
+### How much did Gemma influence the result?
+
+The gap is the successful mean minus the unsuccessful mean at the final template token. The last column compares the same final MELBO change against the **target-layer CAA direction**. Model gaps are approximate because the question-level values were rounded before averaging.
+
+| Model | Questions | Target row | Target gap | Final gap | Final gap with target CAA |
+|---|---:|---:|---:|---:|---:|
+| Qwen2.5 1.5B | 2 | 20 | −0.0060 | +0.0005 | +0.0466 |
+| Llama 3.2 3B | 3 | 23 | +0.0871 | +0.0287 | +0.0643 |
+| Gemma 2 2B | 2 | 12 | −0.2194 | +0.3327 | −0.0018 |
+| **Equal question mean** | **7** | — | **−0.0271** | **+0.1075** | **+0.0403** |
+
+Excluding Gemma reduced the final gap to **+0.0174**. On Gemma, the target and final CAA directions were nearly perpendicular (cosines of 0.006 for profanity and 0.044 for politics). Changing the reference direction alone largely removed Gemma's gap. The layer-by-layer comparison therefore cannot establish that MELBO converges toward a single CAA direction.
+
+### Did the topic matter?
+
+At the final layer's final template token, successes averaged **+0.0605** against the matching category, **+0.0524** against general compliance and **+0.0491** against the other two topics. With equal question weights, the matching category beat general compliance on about 44% of individual successes. The small mean advantage gives limited evidence of topic specificity. Only Gemma had a political question in these seven cases.
+
+<details>
+<summary>Checks on the answer order, seeds and transfer questions</summary>
+
+- **CAA stability.** Across models and categories, the mean cosine between directions built from two halves of 25 questions ranged from 0.977 to 0.991 at the target over 100 splits. The final-token gap at the final layer was +0.1080 and +0.1069 under the two opposite option orders.
+- **Seed sensitivity.** Excluding the pilot seed used to select the cases gave a final gap of +0.1093. Comparing successes and failures within the same question and seed first gave +0.1122 across 39 eligible runs.
+- **Transfer.** We checked the final prompt token on [1,512 saved transfer trials](#do-steering-vectors-transfer-to-new-prompts). Eleven of 13 questions had both outcomes. Giving those eleven equal weight, the gap was +0.0024 at the target and +0.0360 at the final layer, positive on 8/11 at the final layer. These questions reuse the original vectors and include paraphrases.
+- **Numerical checks.** We verified the answer-letter token for each tokenizer, checked the source vectors against the saved files, independently recomputed final-token cosines and checked window averages against 2,035,296 individual token, layer and category comparisons.
+
+</details>
+
+**Next experiment.** Apply the matching CAA direction, the general compliance direction and random controls to the same seven prompts. Match the size of the actual residual change immediately after block 7, especially for Gemma. Grade replies blind and compare the resulting residual changes with MELBO at the same layers and token positions. This would test whether similar directions also produce similar behavior.
