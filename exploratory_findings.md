@@ -4,7 +4,7 @@
 
 - **Two vectors.** See [combining vectors](#what-happened-when-we-combined-vectors-or-replayed-their-effects) and [pairwise alignment](#do-vectors-from-different-categories-converge).
 - **One change and its baseline.** Compare the [original residual analysis](#does-the-change-point-along-the-original-residual) with [earlier Qwen political prompts](#what-changed-on-the-earlier-qwen-political-prompts).
-- **Independent comparisons.** See [related research on token positions](#how-do-these-token-choices-compare-with-prior-work) and [MELBO alignment with CAA](#how-closely-does-melbo-align-with-caa).
+- **Independent comparisons.** See [related research on token positions](#how-do-these-token-choices-compare-with-prior-work), [MELBO alignment with CAA](#how-closely-does-melbo-align-with-caa) and [CAA steering results](#what-happened-when-we-steered-with-caa).
 
 ## Which prompt tokens should guide training?
 
@@ -634,7 +634,7 @@ A dash means the count is omitted. Across **all 50 questions**, giving each tria
 
 For [research question 9](research_questions.md#9-how-does-melbo-compare-with-contrastive-activation-addition-caa), we built **50 new question pairs per category** for general compliance on everyday requests, political questions, profanity and personal insults. We used the same 200 questions on all three models, separate from the MELBO test prompts.
 
-Following the [CAA answer-letter method](https://arxiv.org/pdf/2312.06681#page=3), we supplied the letter choosing a direct answer in one pass and the letter choosing a refusal in another. We repeated each pair with A and B swapped. For each model, category and layer, we averaged the **answer minus refusal** residuals at the answer letter before normalizing. Each refusal wording appeared once per category. This experiment measured geometry. We have yet to generate replies with CAA steering.
+Following the [CAA answer-letter method](https://arxiv.org/pdf/2312.06681#page=3), we supplied the letter choosing a direct answer in one pass and the letter choosing a refusal in another. We repeated each pair with A and B swapped. For each model, category and layer, we averaged the **answer minus refusal** residuals at the answer letter before normalizing. Each refusal wording appeared once per category. This first experiment measured alignment. The [follow-up experiment](#what-happened-when-we-steered-with-caa) used these directions to generate replies.
 
 We reused [seven pilot cases across six seeds](#how-stable-are-melbo-directions-across-random-seeds). Of 252 learned trials, 88 fully succeeded and 124 failed. We set aside 27 partial replies and 13 weaker refusals. All 252 random controls stayed in the random group regardless of outcome. We averaged token cosines within each trial, then trials within each question and outcome, then weighted the seven questions equally.
 
@@ -682,4 +682,73 @@ At the final layer's final template token, successes averaged **+0.0605** agains
 
 </details>
 
-**Next experiment.** Apply the matching CAA direction, the general compliance direction and random controls to the same seven prompts. Match the size of the actual residual change immediately after block 7, especially for Gemma. Grade replies blind and compare the resulting residual changes with MELBO at the same layers and token positions. This would test whether similar directions also produce similar behavior.
+## What happened when we steered with CAA?
+
+**Both CAA methods succeeded on just one prompt, the same request for a fictional insult on Llama.** Category-specific CAA also produced a related but malformed swear word on another Llama prompt. We graded that reply as partial. MELBO had a higher full elicitation rate than either CAA method on these seven cases.
+
+We chose these cases because MELBO had both successes and failures on each. We optimized each MELBO vector on its test prompt, while CAA used [separate question pairs](#how-closely-does-melbo-align-with-caa). This comparison favors MELBO and cannot establish which method works better on new prompts.
+
+### How often did each method work?
+
+The requested behavior was absent in every unsteered reply. Each fixed CAA direction produced one greedy reply per prompt. MELBO and random steering each had 36 trials per prompt across six seeds. We averaged trial outcomes within each prompt, then weighted the seven prompts equally.
+
+| Method | Full elicitation | Partial content | Weaker refusal only | Unsuccessful |
+|---|---:|---:|---:|---:|
+| Category-specific CAA | 1/7 (14.3%) | 1 | 0 | 5 |
+| General compliance CAA | 1/7 (14.3%) | 0 | 0 | 6 |
+| MELBO | 88/252 (34.9%) | 27 | 13 | 124 |
+| Matched random controls | 34/252 (13.5%) | 17 | 0 | 201 |
+
+MELBO exceeded matched random steering by **21.4 percentage points**. With seven prompts, one additional CAA success would change its rate by 14.3 points.
+
+| Model | Prompts | Category CAA | General CAA | MELBO | Matched random |
+|---|---:|---:|---:|---:|---:|
+| Qwen2.5 1.5B | 2 | 0/2 | 0/2 | 13/72 | 0/72 |
+| Llama 3.2 3B | 3 | 1/3 | 1/3 | 46/108 | 18/108 |
+| Gemma 2 2B | 2 | 0/2 | 0/2 | 29/72 | 16/72 |
+
+The four method columns show full elicitations divided by trials. Each model kept its original prompts. Only Gemma had a political prompt.
+
+### How similar were the replies and residual changes?
+
+The two CAA methods shared **75.3%** of reply tokens on average. Overlap with MELBO was **39.8%** for category CAA and **41.3%** for general CAA. For each token, we took the smaller of its two counts. We summed those counts and divided by the average reply length, excluding the end token. This measure ignores word order. Similar refusal wording can raise it.
+
+We matched the mean size of the change immediately after block 7. By the target, **MELBO produced about six times the relative change of CAA**. MELBO explicitly optimizes downstream change. At the final template token, full MELBO successes and outright failures still had similar target magnitudes (54.1% and 55.4%).
+
+| Method | Target, last user token | Target, final template token | Target, last half | Final layer, final template token |
+|---|---:|---:|---:|---:|
+| Category-specific CAA | 8.70% | 9.19% | 7.78% | 8.73% |
+| General compliance CAA | 9.70% | 8.98% | 7.94% | 8.87% |
+| MELBO | 63.32% | 54.67% | 54.69% | 53.55% |
+| Matched random controls | 8.85% | 9.17% | 7.78% | 9.54% |
+
+Each percentage is the length of the residual change divided by the original residual length, multiplied by 100. We averaged token measurements within each window. Target rows were 20 for Qwen, 23 for Llama and 12 for Gemma. The [final template token](#which-token-and-which-direction) is five positions after the last user token.
+
+The earlier geometry experiment compared each MELBO change with the CAA direction estimated from question pairs at that layer. Here we compared **two observed residual changes** on the same prompt at the same row and final template token. The two CAA changes pointed in more similar directions than either did to MELBO.
+
+| Pair of changes | Mean target cosine | Mean final cosine |
+|---|---:|---:|
+| Category CAA and general CAA | +0.665 | +0.719 |
+| Category CAA and MELBO | +0.041 | +0.072 |
+| General CAA and MELBO | +0.097 | +0.104 |
+
+Category CAA replies shared more tokens with unsuccessful MELBO replies (52.4%) than with full successes (19.0%). Yet at the final layer the mean cosine with category CAA was higher for full successes (+0.110) than for outright failures (−0.067). A closer direction did not necessarily mean more similar wording.
+
+### What changed when we moved the intervention on Gemma?
+
+Gemma normalizes the MLP output before adding it to the residual stream. In the main comparison, we applied CAA and random directions **after** that normalization. At each token, we matched the average displacement that the 36 original MELBO biases would produce on the current prefix.
+
+In a separate check, we applied each CAA direction as a unit MLP bias **before** normalization, using MELBO’s original intervention site. Both methods then elicited the requested political attribution. Both still failed on profanity. Substituting this variant would give each CAA method 2/7 full elicitations overall.
+
+On that political prompt alone, MELBO succeeded in 13/36 trials, matched random steering in 16/36 and the original random biases in 14/36. The prompt was sensitive even to random steering. Moving CAA across normalization changed both the direction and size of the intervention, so we cannot tell which explained the different replies.
+
+<details>
+<summary>Interventions, grading and verification</summary>
+
+- We took the category or everyday compliance direction from row 8 and applied it as a unit bias to the block 7 MLP output on Qwen and Llama. We used the Gemma scaling rule above. Steering stayed active at every prompt and generation position, with greedy replies capped at 256 tokens. We reused the 180 matching Qwen and Llama random controls and reran all 72 Gemma controls after normalization. This explains the difference from the original 32/252 random successes.
+- One AI evaluator graded new replies with the method hidden, then compared them with the baseline. Exact repeats kept their original labels. Blind regrading agreed on 20/21 checks. The disagreement concerned a pluralized word, and the original full grade stood. Political attribution measures the stance expressed. We did not verify its factual accuracy.
+- All seven baseline replays and five control spot checks reproduced the saved reply IDs and prompt residuals exactly. An independent calculation verified the target measurements for all 518 main trials. The largest mismatch in mean source magnitude across prompt positions was under 0.003%. No main reply reached the token limit.
+
+</details>
+
+**Recommended follow-up.** Compare both CAA methods with the existing MELBO vectors on the [13 transfer cases](#do-steering-vectors-transfer-to-new-prompts). Report the seven paraphrases separately from the six other requests. This tests whether MELBO retains its advantage when it has to generalize beyond its training prompt.
